@@ -1,0 +1,190 @@
+import 'package:flutter/material.dart';
+
+import '../game/arrow_flow_game.dart';
+import '../theme/palette.dart';
+
+/// Calm minimalist retry sheet shown on out-of-hearts or Blitz timeout.
+class LoseOverlay extends StatelessWidget {
+  final ArrowFlowGame game;
+
+  const LoseOverlay({super.key, required this.game});
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<HudSnapshot>(
+      valueListenable: game.hudNotifier,
+      builder: (context, hud, _) {
+        final palette = hud.palette;
+        final isTimeout = hud.lives > 0 && hud.blitzSecondsLeft <= 0;
+
+        return ColoredBox(
+          color: palette.background.withValues(alpha: 0.62),
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 28),
+              child: Container(
+                constraints: const BoxConstraints(maxWidth: 340),
+                padding: const EdgeInsets.all(26),
+                decoration: BoxDecoration(
+                  color: palette.surface,
+                  borderRadius: BorderRadius.circular(28),
+                  border: Border.all(color: palette.boardBorder, width: 1.5),
+                  boxShadow: [
+                    BoxShadow(
+                      color: palette.shadow,
+                      blurRadius: 28,
+                      offset: const Offset(0, 12),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 52,
+                      height: 52,
+                      decoration: BoxDecoration(
+                        color: palette.errorSoft,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        isTimeout
+                            ? Icons.timer_off_outlined
+                            : Icons.heart_broken_outlined,
+                        size: 26,
+                        color: palette.error,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      isTimeout ? "Time's Up" : 'Out of Hearts',
+                      style: TextStyle(
+                        color: palette.ink,
+                        fontSize: 23,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.4,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '${hud.remainingArrows} arrow${hud.remainingArrows == 1 ? '' : 's'} left on Level ${hud.levelNumber}',
+                      style: TextStyle(
+                        color: palette.inkMuted,
+                        fontSize: 14,
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _LoseStat(
+                            palette: palette,
+                            label: 'SCORE',
+                            value: '${hud.score}',
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: _LoseStat(
+                            palette: palette,
+                            label: 'MAX FLOW',
+                            value: '${hud.maxCombo}×',
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 22),
+
+                    SizedBox(
+                      width: double.infinity,
+                      height: 52,
+                      child: FilledButton(
+                        onPressed: game.restartLevel,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: palette.ink,
+                          foregroundColor: palette.background,
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                        ),
+                        child: const Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(Icons.refresh_rounded, size: 19),
+                            SizedBox(width: 8),
+                            Text(
+                              'Try Again',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    TextButton(
+                      onPressed: game.returnToHome,
+                      style: TextButton.styleFrom(
+                        foregroundColor: palette.inkMuted,
+                      ),
+                      child: const Text('Back to Home'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _LoseStat extends StatelessWidget {
+  final ArrowPalette palette;
+  final String label;
+  final String value;
+
+  const _LoseStat({
+    required this.palette,
+    required this.label,
+    required this.value,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      decoration: BoxDecoration(
+        color: palette.surfaceElevated,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              color: palette.inkSubtle,
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.8,
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            value,
+            style: TextStyle(
+              color: palette.ink,
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
