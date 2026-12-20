@@ -32,7 +32,6 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
   double _unlockPulse = 0;
   Color _flashTint = const Color(0x00000000);
 
-  // Cached reusable paints & paths to keep render() allocation-free.
   final Paint _strokePaint = Paint()
     ..style = PaintingStyle.stroke
     ..strokeCap = StrokeCap.round
@@ -40,6 +39,7 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
   final Paint _fillPaint = Paint()..style = PaintingStyle.fill;
   final Paint _glowPaint = Paint()..style = PaintingStyle.stroke;
   final Path _arrowPath = Path();
+  final Path _pivotHeadPath = Path();
 
   static const _effectKeyShake = 'arrow_shake';
   static const _effectKeyFlash = 'arrow_flash';
@@ -361,7 +361,6 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
     canvas.translate(half, half);
     canvas.rotate(_visualAngle);
 
-    // Optional minimalist speed trail while escaping off the board.
     if (isEscaping && _trailAlpha > 0) {
       final trailLen = cellSize * 0.85;
       _strokePaint
@@ -382,7 +381,6 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
       );
     }
 
-    // Crisp vector arrow proportions (pointing right +X in local space).
     final shaftStart = -cellSize * 0.29;
     final shaftEnd = cellSize * 0.27;
     final headBack = cellSize * 0.06;
@@ -393,16 +391,12 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
       ..color = effectiveColor
       ..strokeWidth = strokeW;
 
-    // Slight opacity dim when locked so unlocked & standard arrows pop cleanly.
     if (entity.isLocked) {
       _strokePaint.color = effectiveColor.withValues(alpha: 0.56);
     }
 
-    // Draw shaft.
     if (entity.type == ArrowType.key) {
-      // Shorten shaft slightly on the tail side to join the crisp key ring.
       canvas.drawLine(Offset(shaftStart + cellSize * 0.13, 0), Offset(shaftEnd, 0), _strokePaint);
-      // Tail ring bow.
       _strokePaint.strokeWidth = strokeW * 0.82;
       canvas.drawCircle(Offset(shaftStart + cellSize * 0.06, 0), cellSize * 0.075, _strokePaint);
       _strokePaint.strokeWidth = strokeW;
@@ -410,7 +404,6 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
       canvas.drawLine(Offset(shaftStart, 0), Offset(shaftEnd, 0), _strokePaint);
     }
 
-    // Draw rounded chevron arrowhead.
     _arrowPath
       ..reset()
       ..moveTo(headBack, -headSpread)
@@ -418,32 +411,74 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
       ..lineTo(headBack, headSpread);
     canvas.drawPath(_arrowPath, _strokePaint);
 
-    // Special type markers (drawn cleanly in rotated local coordinates).
-    if (entity.type == ArrowType.pivot) {
-      // Subtle center pivot dot + tiny rotation tick arc.
-      _fillPaint.color = palette.boardSurface;
-      canvas.drawCircle(Offset.zero, strokeW * 0.72, _fillPaint);
-      _fillPaint.color = effectiveColor;
-      canvas.drawCircle(Offset.zero, strokeW * 0.42, _fillPaint);
-
-      _glowPaint
-        ..color = effectiveColor.withValues(alpha: 0.28)
-        ..strokeWidth = (cellSize * 0.028).clamp(1.2, 2.2);
-      canvas.drawArc(
-        Rect.fromCircle(center: Offset.zero, radius: cellSize * 0.36),
-        -math.pi * 0.72,
-        math.pi * 0.38,
-        false,
-        _glowPaint,
-      );
-    }
-
     canvas.restore();
 
-    // Locked badge drawn upright so the minimalist padlock never rotates upside-down.
+    if (entity.type == ArrowType.pivot) {
+      _drawPivotBadge(canvas, center, effectiveColor);
+    }
+
     if (entity.isLocked) {
       _drawLockBadge(canvas, center, effectiveColor);
     }
+  }
+
+  void _drawPivotBadge(Canvas canvas, Offset center, Color color) {
+    // Subtle dashed outer ring for immediate "rotatable" affordance.
+    final ringRadius = cellSize * 0.36;
+    const dashCount = 8;
+    const dashSweep = (math.pi * 2 / dashCount) * 0.42;
+    _glowPaint
+      ..color = color.withValues(alpha: 0.28)
+      ..strokeWidth = (cellSize * 0.026).clamp(1.2, 2.0)
+      ..strokeCap = StrokeCap.round;
+    final ringRect = Rect.fromCircle(center: center, radius: ringRadius);
+    for (var i = 0; i < dashCount; i++) {
+      final startAngle = i * (math.pi * 2 / dashCount) + dashSweep * 0.25;
+      canvas.drawArc(ringRect, startAngle, dashSweep, false, _glowPaint);
+    }
+
+    // Solid center disk masking the shaft behind the rotation glyph.
+    final diskR = cellSize * 0.16;
+    _fillPaint.color = palette.boardSurface;
+    canvas.drawCircle(center, diskR, _fillPaint);
+
+    // Crisp circular clockwise arrow glyph inside the disk.
+    final glyphR = cellSize * 0.095;
+    final startA = -math.pi * 0.72;
+    const sweepA = math.pi * 1.48;
+    final glyphStroke = (cellSize * 0.036).clamp(1.5, 2.6);
+    _glowPaint
+      ..color = color
+      ..strokeWidth = glyphStroke
+      ..strokeCap = StrokeCap.round;
+    canvas.drawArc(
+      Rect.fromCircle(center: center, radius: glyphR),
+      startA,
+      sweepA,
+      false,
+      _glowPaint,
+    );
+
+    final tipAngle = startA + sweepA;
+    final tipX = center.dx + math.cos(tipAngle) * glyphR;
+    final tipY = center.dy + math.sin(tipAngle) * glyphR;
+    final headLen = cellSize * 0.068;
+    final tangentAngle = tipAngle + math.pi * 0.5;
+    _pivotHeadPath
+      ..reset()
+      ..moveTo(
+        tipX + math.cos(tangentAngle + 2.45) * headLen,
+        tipY + math.sin(tangentAngle + 2.45) * headLen,
+      )
+      ..lineTo(tipX, tipY)
+      ..lineTo(
+        tipX + math.cos(tangentAngle - 2.25) * headLen,
+        tipY + math.sin(tangentAngle - 2.25) * headLen,
+      );
+    _glowPaint
+      ..strokeJoin = StrokeJoin.round
+      ..strokeCap = StrokeCap.round;
+    canvas.drawPath(_pivotHeadPath, _glowPaint);
   }
 
   void _drawLockBadge(Canvas canvas, Offset center, Color color) {

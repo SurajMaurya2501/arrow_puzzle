@@ -97,11 +97,9 @@ class _BoardSurfaceComponent extends PositionComponent {
     final radius = Radius.circular((gameRef.cellSize * 0.42).clamp(16.0, 26.0));
     final outer = RRect.fromRectAndRadius(rect, radius);
 
-    // Soft diffused card elevation.
     _shadowPaint.color = palette.shadow;
     canvas.drawRRect(outer.shift(const Offset(0, 6)), _shadowPaint);
 
-    // Clean paper board fill & hairline border.
     _bgPaint.color = palette.boardSurface;
     canvas.drawRRect(outer, _bgPaint);
 
@@ -110,7 +108,6 @@ class _BoardSurfaceComponent extends PositionComponent {
       ..strokeWidth = 1.4;
     canvas.drawRRect(outer, _borderPaint);
 
-    // Minimalist grid intersection dots inside the board.
     final n = gameRef.engine?.gridSize ?? 0;
     if (n <= 0) return;
 
@@ -124,7 +121,6 @@ class _BoardSurfaceComponent extends PositionComponent {
       }
     }
 
-    // Optional calm ray preview along the active hint arrow.
     final hint = gameRef.activeHint;
     if (hint != null && !hint.requiresRotation) {
       final arrow = gameRef.engine?.getArrowById(hint.arrow.id);
@@ -348,7 +344,7 @@ class ArrowFlowGame extends FlameGame {
     comp?.playSubtlePulse();
 
     if (suggestion.requiresRotation) {
-      _showBanner('Tap the dotted arrow to rotate it');
+      _showBanner('Tap the curved Pivot arrow to rotate it');
     }
 
     unawaited(feedback.playHint());
@@ -446,7 +442,6 @@ class ArrowFlowGame extends FlameGame {
     required bool resetScore,
     required bool markPlaying,
   }) {
-    // Clear existing arrow components & transient particles.
     for (final comp in _arrowComponents.values) {
       comp.removeFromParent();
     }
@@ -488,12 +483,11 @@ class ArrowFlowGame extends FlameGame {
       add(comp);
     }
 
-    // Brief contextual intro note on milestone levels.
     if (markPlaying) {
-      if (levelNumber == 8 && _currentLevel!.hasKeyLock) {
+      if (levelNumber == 5 && _currentLevel!.hasKeyLock) {
         _showBanner('Clear the Key arrow to unlock matching locks');
-      } else if (levelNumber == 15 && _currentLevel!.hasPivots) {
-        _showBanner('Tap dotted Pivot arrows to rotate safely');
+      } else if (levelNumber == 7 && _currentLevel!.hasPivots) {
+        _showBanner('Tap Pivot arrows to rotate safely');
       }
     }
 
@@ -558,7 +552,6 @@ class ArrowFlowGame extends FlameGame {
           onComplete: () => comp.removeFromParent(),
         );
 
-        // Handle Key unlocking matching Locked arrows.
         if (result.unlockedIds.isNotEmpty) {
           unawaited(feedback.playUnlock());
           for (final lockedId in result.unlockedIds) {
@@ -699,10 +692,9 @@ class ArrowFlowGame extends FlameGame {
     final n = _engine?.gridSize ?? 4;
     if (size.x <= 0 || size.y <= 0) return;
 
-    // Leave generous vertical breathing room for top HUD and bottom action bar.
     final horizontalMargin = math.max(20.0, size.x * 0.065);
-    final topReserve = math.max(108.0, size.y * 0.145);
-    final bottomReserve = math.max(104.0, size.y * 0.145);
+    final topReserve = math.max(158.0, size.y * 0.20);
+    final bottomReserve = math.max(106.0, size.y * 0.145);
 
     final availW = math.max(120.0, size.x - horizontalMargin * 2);
     final availH = math.max(120.0, size.y - topReserve - bottomReserve);

@@ -140,7 +140,7 @@ void main() {
   group('LevelGenerator', () {
     const generator = LevelGenerator();
 
-    test('all handcrafted intro levels (1-5) are 100% solvable', () {
+    test('all handcrafted intro levels (1-7) match curve and are solvable', () {
       for (var lvl = 1; lvl <= LevelGenerator.handcraftedCount; lvl++) {
         final data = generator.generateLevel(lvl);
         expect(data.isHandcrafted, isTrue);
@@ -151,10 +151,36 @@ void main() {
           reason: 'Handcrafted level $lvl must be solvable',
         );
       }
+
+      final l1 = generator.generateLevel(1);
+      final l2 = generator.generateLevel(2);
+      final l3 = generator.generateLevel(3);
+      final l4 = generator.generateLevel(4);
+      final l5 = generator.generateLevel(5);
+      final l6 = generator.generateLevel(6);
+      final l7 = generator.generateLevel(7);
+
+      expect(l1.gridSize, 4);
+      expect(l1.arrows.length, inInclusiveRange(5, 6));
+      expect(l2.arrows.length, inInclusiveRange(8, 10));
+      expect(
+        BoardEngine.fromLevel(l2).findEscapableArrows().length,
+        lessThanOrEqualTo(4),
+      );
+      expect(l3.gridSize, 5);
+      expect(l3.arrows.length, inInclusiveRange(12, 14));
+      expect(l4.gridSize, 5);
+      expect(l4.arrows.length, inInclusiveRange(14, 16));
+      expect(l5.gridSize, 6);
+      expect(l5.hasKeyLock, isTrue);
+      expect(l6.gridSize, 6);
+      expect(l6.hasKeyLock, isTrue);
+      expect(l7.gridSize, 6);
+      expect(l7.hasPivots, isTrue);
     });
 
-    test('procedural levels 6-40 are deterministic and 100% solvable', () {
-      for (var lvl = 6; lvl <= 40; lvl++) {
+    test('procedural levels 8-40 are deterministic and 100% solvable', () {
+      for (var lvl = 8; lvl <= 40; lvl++) {
         final a = generator.generateLevel(lvl);
         final b = generator.generateLevel(lvl);
         expect(a.gridSize, equals(b.gridSize));
@@ -164,20 +190,16 @@ void main() {
           isTrue,
           reason: 'Procedural level $lvl must be solvable',
         );
-        if (lvl >= 8) {
-          expect(
-            a.hasKeyLock,
-            isTrue,
-            reason: 'Level $lvl should contain Key & Lock pair(s)',
-          );
-        }
-        if (lvl >= 15) {
-          expect(
-            a.hasPivots,
-            isTrue,
-            reason: 'Level $lvl should contain Pivot arrow(s)',
-          );
-        }
+        expect(
+          a.hasKeyLock,
+          isTrue,
+          reason: 'Level $lvl should contain Key & Lock pair(s)',
+        );
+        expect(
+          a.hasPivots,
+          isTrue,
+          reason: 'Level $lvl should contain Pivot arrow(s)',
+        );
       }
     });
   });

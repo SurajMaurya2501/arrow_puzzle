@@ -102,27 +102,37 @@ class HudOverlay extends StatelessWidget {
                         ],
                       ),
 
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 8),
 
-                      // Subtle Combo badge & contextual status banner row
+                      // Dedicated fixed-height slot for tips and toasts.
                       SizedBox(
                         height: 28,
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            if (hud.combo >= 2)
-                              _ComboBadge(
-                                palette: palette,
-                                combo: hud.combo,
-                              ),
-                            if (hud.combo >= 2 && hud.statusBanner != null)
-                              const SizedBox(width: 8),
-                            if (hud.statusBanner != null)
-                              _StatusChip(
-                                palette: palette,
-                                text: hud.statusBanner!,
-                              ),
-                          ],
+                        width: double.infinity,
+                        child: Center(
+                          child: AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 180),
+                            child: hud.statusBanner != null
+                                ? _StatusChip(
+                                    key: ValueKey(hud.statusBanner),
+                                    palette: palette,
+                                    text: hud.statusBanner!,
+                                  )
+                                : const SizedBox.shrink(key: ValueKey('empty_tip')),
+                          ),
+                        ),
+                      ),
+
+                      const SizedBox(height: 6),
+
+                      // Dedicated fixed-height slot for the Flow combo badge.
+                      SizedBox(
+                        height: 30,
+                        width: double.infinity,
+                        child: Center(
+                          child: _ComboSlot(
+                            palette: palette,
+                            combo: hud.combo,
+                          ),
                         ),
                       ),
                     ],
@@ -230,36 +240,43 @@ class _BlitzTimerChip extends StatelessWidget {
   }
 }
 
-class _ComboBadge extends StatelessWidget {
+class _ComboSlot extends StatelessWidget {
   final ArrowPalette palette;
   final int combo;
 
-  const _ComboBadge({
+  const _ComboSlot({
     required this.palette,
     required this.combo,
   });
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 160),
-      transitionBuilder: (child, anim) =>
-          ScaleTransition(scale: anim, child: FadeTransition(opacity: anim, child: child)),
-      child: Container(
-        key: ValueKey(combo),
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
-        decoration: BoxDecoration(
-          color: palette.accentSoft,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: palette.accent.withValues(alpha: 0.35)),
-        ),
-        child: Text(
-          '$combo× Flow',
-          style: TextStyle(
-            color: palette.accent,
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-            letterSpacing: 0.2,
+    final visible = combo >= 2;
+    return IgnorePointer(
+      child: AnimatedOpacity(
+        opacity: visible ? 1.0 : 0.0,
+        duration: const Duration(milliseconds: 160),
+        child: AnimatedScale(
+          scale: visible ? 1.0 : 0.86,
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutBack,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 4),
+            decoration: BoxDecoration(
+              color: palette.accentSoft,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: palette.accent.withValues(alpha: 0.35)),
+            ),
+            child: Text(
+              '${visible ? combo : 2}× Flow',
+              style: TextStyle(
+                color: palette.accent,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.2,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
           ),
         ),
       ),
@@ -272,6 +289,7 @@ class _StatusChip extends StatelessWidget {
   final String text;
 
   const _StatusChip({
+    super.key,
     required this.palette,
     required this.text,
   });
@@ -279,6 +297,7 @@ class _StatusChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
+      constraints: const BoxConstraints(maxWidth: 320),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       decoration: BoxDecoration(
         color: palette.surface,
@@ -287,6 +306,8 @@ class _StatusChip extends StatelessWidget {
       ),
       child: Text(
         text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         style: TextStyle(
           color: palette.inkMuted,
           fontSize: 12,

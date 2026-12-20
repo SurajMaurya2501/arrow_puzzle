@@ -1,6 +1,6 @@
 {
-    "name": "arrow_puzzle",
-    "short_name": "arrow_puzzle",
+    "name": "ArrowFlow",
+    "short_name": "ArrowFlow",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",

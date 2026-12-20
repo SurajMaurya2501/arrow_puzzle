@@ -153,9 +153,8 @@ class HomeOverlay extends StatelessWidget {
 
                   const SizedBox(height: 16),
 
-                  // Subtle quick feature legend
                   Text(
-                    'Keys unlock locks (Lv 8) · Dots pivot safely (Lv 15)',
+                    'Keys unlock locks (Lv 5) · Pivots rotate safely (Lv 7)',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       color: palette.inkSubtle,
