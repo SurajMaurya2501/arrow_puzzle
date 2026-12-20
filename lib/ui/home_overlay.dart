@@ -1,172 +1,356 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 
 import '../game/arrow_flow_game.dart';
 import '../game/logic/arrow_model.dart';
 import '../theme/palette.dart';
+import 'home_background_painter.dart';
 
-/// Minimalist "Paper & Ink" home screen overlay floating above the live board.
-class HomeOverlay extends StatelessWidget {
+/// Live animated home overlay powered by [HomeBackgroundPainter] inside a
+/// [RepaintBoundary] with staggered entrance, breathing CTA, and smooth exit.
+class HomeOverlay extends StatefulWidget {
   final ArrowFlowGame game;
 
   const HomeOverlay({super.key, required this.game});
 
   @override
+  State<HomeOverlay> createState() => _HomeOverlayState();
+}
+
+class _HomeOverlayState extends State<HomeOverlay>
+    with TickerProviderStateMixin {
+  late final Ticker _ticker;
+  late final ValueNotifier<double> _timeNotifier;
+  late final ValueNotifier<double> _boostNotifier;
+
+  late final AnimationController _entranceController;
+  late final AnimationController _pulseController;
+  late final AnimationController _markController;
+  late final AnimationController _exitController;
+
+  bool _isExiting = false;
+  bool _ctaPressed = false;
+  Duration _lastTick = Duration.zero;
+  double _elapsedSeconds = 0.0;
+
+  @override
+  void initState() {
+    super.initState();
+    _timeNotifier = ValueNotifier<double>(0.0);
+    _boostNotifier = ValueNotifier<double>(0.0);
+
+    _entranceController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 780),
+    )..forward();
+
+    _pulseController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2200),
+    )..repeat(reverse: true);
+
+    _markController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 3400),
+    )..repeat();
+
+    _exitController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 300),
+    )..addListener(() {
+        _boostNotifier.value = Curves.easeInCubic.transform(_exitController.value);
+      });
+
+    _ticker = createTicker((elapsed) {
+      final dt = ((elapsed - _lastTick).inMicroseconds / 1000000.0).clamp(0.0, 0.05);
+      _lastTick = elapsed;
+      _elapsedSeconds += dt;
+      _timeNotifier.value = _elapsedSeconds;
+    })..start();
+  }
+
+  @override
+  void dispose() {
+    _ticker.dispose();
+    _timeNotifier.dispose();
+    _boostNotifier.dispose();
+    _entranceController.dispose();
+    _pulseController.dispose();
+    _markController.dispose();
+    _exitController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _launchGame({GameMode? mode, int? levelOverride}) async {
+    if (_isExiting) return;
+    _isExiting = true;
+    await HapticFeedback.lightImpact();
+
+    await _exitController.forward();
+    if (!mounted) return;
+    widget.game.startGame(
+      selectedMode: mode,
+      levelOverride: levelOverride,
+    );
+  }
+
+  void _openLevelSelect(HudSnapshot hud) {
+    HapticFeedback.selectionClick();
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (ctx) => _LevelSelectSheet(
+        palette: hud.palette,
+        currentLevel: hud.levelNumber,
+        maxUnlockedLevel: hud.maxUnlockedLevel,
+        onSelectLevel: (lvl) {
+          Navigator.of(ctx).pop();
+          _launchGame(mode: hud.mode, levelOverride: lvl);
+        },
+      ),
+    );
+  }
+
+  Animation<double> _staggerFade(double start, double end) {
+    return CurvedAnimation(
+      parent: _entranceController,
+      curve: Interval(start, end, curve: Curves.easeOutCubic),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<HudSnapshot>(
-      valueListenable: game.hudNotifier,
+      valueListenable: widget.game.hudNotifier,
       builder: (context, hud, _) {
         final palette = hud.palette;
-        return DecoratedBox(
-          decoration: BoxDecoration(
-            color: palette.background.withValues(alpha: 0.84),
-          ),
-          child: SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 20),
-              child: Column(
-                children: [
-                  // Top utility row: Theme dots + Sound/Haptic toggles
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      _ThemeDots(
-                        palette: palette,
-                        unlockedIds: hud.unlockedThemeIds,
-                        onSelect: game.selectTheme,
-                      ),
-                      Row(
-                        children: [
-                          _MiniIconButton(
-                            palette: palette,
-                            icon: hud.soundEnabled
-                                ? Icons.volume_up_rounded
-                                : Icons.volume_off_rounded,
-                            tooltip: 'Sound',
-                            onTap: game.toggleSound,
-                          ),
-                          const SizedBox(width: 8),
-                          _MiniIconButton(
-                            palette: palette,
-                            icon: hud.hapticsEnabled
-                                ? Icons.vibration_rounded
-                                : Icons.smartphone_rounded,
-                            tooltip: 'Haptics',
-                            active: hud.hapticsEnabled,
-                            onTap: game.toggleHaptics,
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
+        final bestValue = hud.mode == GameMode.blitz
+            ? hud.bestBlitzScore
+            : hud.highScore;
 
-                  const Spacer(flex: 2),
-
-                  // Minimalist geometric logo mark
-                  _BrandMark(palette: palette),
-                  const SizedBox(height: 18),
-                  Text(
-                    'ArrowFlow',
-                    style: TextStyle(
-                      color: palette.ink,
-                      fontSize: 40,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -1.4,
-                      height: 1.0,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    'Clear the path. Find the flow.',
-                    style: TextStyle(
-                      color: palette.inkMuted,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w400,
-                      letterSpacing: 0.2,
-                    ),
-                  ),
-
-                  const Spacer(flex: 2),
-
-                  // Compact stats row
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      _StatPill(
-                        palette: palette,
-                        label: 'LEVEL',
-                        value: '${hud.levelNumber}',
-                      ),
-                      const SizedBox(width: 12),
-                      _StatPill(
-                        palette: palette,
-                        label: hud.mode == GameMode.blitz ? 'BLITZ BEST' : 'BEST',
-                        value:
-                            '${hud.mode == GameMode.blitz ? hud.bestBlitzScore : hud.highScore}',
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 24),
-
-                  // Zen / Blitz segmented mode toggle
-                  _ModeSelector(
+        return AnimatedBuilder(
+          animation: _exitController,
+          builder: (context, child) {
+            final exitVal = Curves.easeInCubic.transform(_exitController.value);
+            return Opacity(
+              opacity: (1.0 - exitVal).clamp(0.0, 1.0),
+              child: child,
+            );
+          },
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              // Isolated 60/120fps live motion canvas.
+              RepaintBoundary(
+                child: CustomPaint(
+                  painter: HomeBackgroundPainter(
+                    timeNotifier: _timeNotifier,
+                    boostNotifier: _boostNotifier,
                     palette: palette,
-                    mode: hud.mode,
-                    onChanged: game.setMode,
                   ),
-                  const SizedBox(height: 20),
+                ),
+              ),
 
-                  // Primary Play CTA
-                  SizedBox(
-                    width: double.infinity,
-                    height: 58,
-                    child: FilledButton(
-                      onPressed: () => game.startGame(selectedMode: hud.mode),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: palette.ink,
-                        foregroundColor: palette.background,
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(18),
+              // Airy minimalist foreground UI.
+              SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 20),
+                  child: Column(
+                    children: [
+                      // Minimal top bar: subtle best score whisper + theme dots.
+                      _StaggeredSlot(
+                        animation: _staggerFade(0.0, 0.45),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            _ThemeDots(
+                              palette: palette,
+                              unlockedIds: hud.unlockedThemeIds,
+                              onSelect: (id) {
+                                HapticFeedback.selectionClick();
+                                widget.game.selectTheme(id);
+                              },
+                            ),
+                            if (bestValue > 0)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 6,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: palette.surface.withValues(alpha: 0.72),
+                                  borderRadius: BorderRadius.circular(18),
+                                  border: Border.all(
+                                    color: palette.boardBorder.withValues(alpha: 0.8),
+                                  ),
+                                ),
+                                child: Text(
+                                  '${hud.mode == GameMode.blitz ? 'BLITZ BEST' : 'BEST'}  $bestValue',
+                                  style: TextStyle(
+                                    color: palette.inkMuted,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    letterSpacing: 0.8,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
                       ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text(
-                            hud.mode == GameMode.blitz
-                                ? 'Start Blitz · 60s'
-                                : (hud.levelNumber > 1
-                                    ? 'Continue · Level ${hud.levelNumber}'
-                                    : 'Play'),
-                            style: const TextStyle(
-                              fontSize: 17,
-                              fontWeight: FontWeight.w600,
-                              letterSpacing: 0.2,
+
+                      const Spacer(flex: 3),
+
+                      // Animated brand mark + title wordmark.
+                      _StaggeredSlot(
+                        animation: _staggerFade(0.10, 0.65),
+                        offsetY: 22,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _AnimatedBrandMark(
+                              palette: palette,
+                              animation: _markController,
                             ),
-                          ),
-                          const SizedBox(width: 10),
-                          const Icon(Icons.arrow_forward_rounded, size: 20),
-                        ],
+                            const SizedBox(height: 22),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  'ArrowFlow',
+                                  style: TextStyle(
+                                    color: palette.ink,
+                                    fontSize: 44,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: -1.6,
+                                    height: 1.0,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            Text(
+                              'Clear the path. Find the flow.',
+                              style: TextStyle(
+                                color: palette.inkMuted,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w400,
+                                letterSpacing: 0.2,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
+
+                      const Spacer(flex: 3),
+
+                      // Primary breathing CTA.
+                      _StaggeredSlot(
+                        animation: _staggerFade(0.32, 0.82),
+                        offsetY: 26,
+                        child: _PrimaryActionButton(
+                          palette: palette,
+                          pulseAnimation: _pulseController,
+                          pressed: _ctaPressed,
+                          label: hud.mode == GameMode.blitz
+                              ? 'Start Blitz · 60s'
+                              : (hud.levelNumber > 1
+                                  ? 'Continue · Level ${hud.levelNumber}'
+                                  : 'Start'),
+                          onPressChanged: (down) {
+                            if (_ctaPressed != down) {
+                              setState(() => _ctaPressed = down);
+                            }
+                          },
+                          onTap: () => _launchGame(mode: hud.mode),
+                        ),
+                      ),
+
+                      const SizedBox(height: 18),
+
+                      // Secondary controls: Zen/Blitz pill + compact utility icons.
+                      _StaggeredSlot(
+                        animation: _staggerFade(0.48, 1.0),
+                        offsetY: 18,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _ModeSelector(
+                              palette: palette,
+                              mode: hud.mode,
+                              onChanged: (mode) {
+                                HapticFeedback.selectionClick();
+                                widget.game.setMode(mode);
+                              },
+                            ),
+                            const SizedBox(height: 16),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                _UtilityIconButton(
+                                  palette: palette,
+                                  icon: hud.soundEnabled
+                                      ? Icons.volume_up_rounded
+                                      : Icons.volume_off_rounded,
+                                  tooltip: 'Sound',
+                                  active: hud.soundEnabled,
+                                  onTap: () {
+                                    HapticFeedback.selectionClick();
+                                    widget.game.toggleSound();
+                                  },
+                                ),
+                                const SizedBox(width: 12),
+                                _UtilityIconButton(
+                                  palette: palette,
+                                  icon: hud.hapticsEnabled
+                                      ? Icons.vibration_rounded
+                                      : Icons.smartphone_rounded,
+                                  tooltip: 'Haptics',
+                                  active: hud.hapticsEnabled,
+                                  onTap: () {
+                                    HapticFeedback.selectionClick();
+                                    widget.game.toggleHaptics();
+                                  },
+                                ),
+                                const SizedBox(width: 12),
+                                _UtilityIconButton(
+                                  palette: palette,
+                                  icon: palette.isDark
+                                      ? Icons.light_mode_rounded
+                                      : Icons.dark_mode_rounded,
+                                  tooltip: 'Theme',
+                                  active: true,
+                                  onTap: () {
+                                    HapticFeedback.selectionClick();
+                                    widget.game.cycleTheme();
+                                  },
+                                ),
+                                const SizedBox(width: 12),
+                                _UtilityIconButton(
+                                  palette: palette,
+                                  icon: Icons.grid_view_rounded,
+                                  tooltip: 'Levels',
+                                  active: true,
+                                  onTap: () => _openLevelSelect(hud),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+
+                      const Spacer(),
+                    ],
                   ),
-
-                  const SizedBox(height: 16),
-
-                  Text(
-                    'Keys unlock locks (Lv 5) · Pivots rotate safely (Lv 7)',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: palette.inkSubtle,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-
-                  const Spacer(),
-                ],
+                ),
               ),
-            ),
+            ],
           ),
         );
       },
@@ -174,121 +358,227 @@ class HomeOverlay extends StatelessWidget {
   }
 }
 
-class _BrandMark extends StatelessWidget {
-  final ArrowPalette palette;
-  const _BrandMark({required this.palette});
+class _StaggeredSlot extends StatelessWidget {
+  final Animation<double> animation;
+  final double offsetY;
+  final Widget child;
+
+  const _StaggeredSlot({
+    required this.animation,
+    this.offsetY = 14,
+    required this.child,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: 72,
-      height: 72,
-      decoration: BoxDecoration(
-        color: palette.boardSurface,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: palette.boardBorder, width: 1.5),
-        boxShadow: [
-          BoxShadow(
-            color: palette.shadow,
-            blurRadius: 18,
-            offset: const Offset(0, 6),
+    return AnimatedBuilder(
+      animation: animation,
+      builder: (context, child) {
+        final v = animation.value;
+        return Opacity(
+          opacity: v,
+          child: Transform.translate(
+            offset: Offset(0, (1.0 - v) * offsetY),
+            child: child,
           ),
-        ],
-      ),
-      child: CustomPaint(
-        painter: _LogoPainter(palette: palette),
-      ),
+        );
+      },
+      child: child,
     );
   }
 }
 
-class _LogoPainter extends CustomPainter {
+class _AnimatedBrandMark extends StatelessWidget {
   final ArrowPalette palette;
-  const _LogoPainter({required this.palette});
+  final Animation<double> animation;
 
-  @override
-  void paint(Canvas canvas, Size size) {
-    final cx = size.width * 0.5;
-    final cy = size.height * 0.5;
-    final paint = Paint()
-      ..color = palette.ink
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round
-      ..strokeWidth = 4.2;
-
-    // Upper accent arrow pointing right
-    paint.color = palette.accent;
-    canvas.drawLine(Offset(cx - 14, cy - 9), Offset(cx + 14, cy - 9), paint);
-    final topHead = Path()
-      ..moveTo(cx + 6, cy - 16)
-      ..lineTo(cx + 14, cy - 9)
-      ..lineTo(cx + 6, cy - 2);
-    canvas.drawPath(topHead, paint);
-
-    // Lower ink arrow pointing left
-    paint.color = palette.ink;
-    canvas.drawLine(Offset(cx + 14, cy + 9), Offset(cx - 14, cy + 9), paint);
-    final botHead = Path()
-      ..moveTo(cx - 6, cy + 2)
-      ..lineTo(cx - 14, cy + 9)
-      ..lineTo(cx - 6, cy + 16);
-    canvas.drawPath(botHead, paint);
-  }
-
-  @override
-  bool shouldRepaint(covariant _LogoPainter oldDelegate) =>
-      oldDelegate.palette != palette;
-}
-
-class _ThemeDots extends StatelessWidget {
-  final ArrowPalette palette;
-  final List<String> unlockedIds;
-  final ValueChanged<String> onSelect;
-
-  const _ThemeDots({
+  const _AnimatedBrandMark({
     required this.palette,
-    required this.unlockedIds,
-    required this.onSelect,
+    required this.animation,
   });
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      width: 78,
+      height: 78,
       decoration: BoxDecoration(
-        color: palette.surfaceElevated,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: palette.boardBorder),
+        color: palette.boardSurface.withValues(alpha: 0.92),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(
+          color: palette.boardBorder,
+          width: 1.4,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: palette.accent.withValues(alpha: palette.isDark ? 0.16 : 0.10),
+            blurRadius: 28,
+            spreadRadius: 1,
+          ),
+          BoxShadow(
+            color: palette.shadow,
+            blurRadius: 18,
+            offset: const Offset(0, 8),
+          ),
+        ],
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: ArrowPalette.all.map((p) {
-          final unlocked = unlockedIds.contains(p.id);
-          final selected = p.id == palette.id;
-          return GestureDetector(
-            onTap: unlocked ? () => onSelect(p.id) : null,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                width: selected ? 20 : 16,
-                height: selected ? 20 : 16,
-                decoration: BoxDecoration(
-                  color: unlocked ? p.background : palette.boardBorder,
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: selected ? palette.accent : p.inkMuted.withValues(alpha: 0.4),
-                    width: selected ? 2.4 : 1.2,
+      child: RepaintBoundary(
+        child: CustomPaint(
+          painter: _AnimatedLogoPainter(
+            palette: palette,
+            animation: animation,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AnimatedLogoPainter extends CustomPainter {
+  final ArrowPalette palette;
+  final Animation<double> animation;
+
+  _AnimatedLogoPainter({
+    required this.palette,
+    required this.animation,
+  }) : super(repaint: animation);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cx = size.width * 0.5;
+    final cy = size.height * 0.5;
+    final phase = animation.value * math.pi * 2;
+    // Gentle counter-sliding pulse every ~3.4s.
+    final slide = math.sin(phase) * 3.8;
+    final accentAlpha = 0.85 + 0.15 * math.sin(phase);
+
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..strokeWidth = 4.6;
+
+    // Upper teal arrow gliding right.
+    paint.color = palette.accent.withValues(alpha: accentAlpha);
+    canvas.drawLine(
+      Offset(cx - 15 + slide, cy - 10),
+      Offset(cx + 15 + slide, cy - 10),
+      paint,
+    );
+    final topHead = Path()
+      ..moveTo(cx + 6 + slide, cy - 17.5)
+      ..lineTo(cx + 15 + slide, cy - 10)
+      ..lineTo(cx + 6 + slide, cy - 2.5);
+    canvas.drawPath(topHead, paint);
+
+    // Lower ink/cream arrow gliding left.
+    paint.color = palette.ink;
+    canvas.drawLine(
+      Offset(cx + 15 - slide, cy + 10),
+      Offset(cx - 15 - slide, cy + 10),
+      paint,
+    );
+    final botHead = Path()
+      ..moveTo(cx - 6 - slide, cy + 2.5)
+      ..lineTo(cx - 15 - slide, cy + 10)
+      ..lineTo(cx - 6 - slide, cy + 17.5);
+    canvas.drawPath(botHead, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _AnimatedLogoPainter oldDelegate) =>
+      oldDelegate.palette != palette || oldDelegate.animation != animation;
+}
+
+class _PrimaryActionButton extends StatelessWidget {
+  final ArrowPalette palette;
+  final Animation<double> pulseAnimation;
+  final bool pressed;
+  final String label;
+  final ValueChanged<bool> onPressChanged;
+  final VoidCallback onTap;
+
+  const _PrimaryActionButton({
+    required this.palette,
+    required this.pulseAnimation,
+    required this.pressed,
+    required this.label,
+    required this.onPressChanged,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: pulseAnimation,
+      builder: (context, child) {
+        final breath = Curves.easeInOutSine.transform(pulseAnimation.value);
+        final idleScale = 1.0 + breath * 0.03;
+        final glowAlpha = (palette.isDark ? 0.22 : 0.16) + breath * 0.14;
+        return Transform.scale(
+          scale: pressed ? 0.95 : idleScale,
+          child: Container(
+            width: double.infinity,
+            constraints: const BoxConstraints(maxWidth: 320),
+            height: 60,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(30),
+              boxShadow: [
+                BoxShadow(
+                  color: palette.accent.withValues(alpha: glowAlpha),
+                  blurRadius: 24 + breath * 8,
+                  offset: const Offset(0, 6),
+                ),
+                BoxShadow(
+                  color: palette.shadow,
+                  blurRadius: 16,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
+            child: child,
+          ),
+        );
+      },
+      child: GestureDetector(
+        onTapDown: (_) => onPressChanged(true),
+        onTapCancel: () => onPressChanged(false),
+        onTapUp: (_) {
+          onPressChanged(false);
+          onTap();
+        },
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: palette.ink,
+            borderRadius: BorderRadius.circular(30),
+            border: Border.all(
+              color: palette.accent.withValues(alpha: 0.55),
+              width: 1.5,
+            ),
+          ),
+          child: Center(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  label,
+                  style: TextStyle(
+                    color: palette.background,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.2,
                   ),
                 ),
-                child: unlocked
-                    ? null
-                    : Icon(Icons.lock_rounded, size: 9, color: palette.inkMuted),
-              ),
+                const SizedBox(width: 10),
+                Icon(
+                  Icons.arrow_forward_rounded,
+                  size: 21,
+                  color: palette.background,
+                ),
+              ],
             ),
-          );
-        }).toList(),
+          ),
+        ),
       ),
     );
   }
@@ -308,15 +598,16 @@ class _ModeSelector extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
+      constraints: const BoxConstraints(maxWidth: 260),
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
-        color: palette.surfaceElevated,
-        borderRadius: BorderRadius.circular(16),
+        color: palette.surfaceElevated.withValues(alpha: 0.85),
+        borderRadius: BorderRadius.circular(20),
         border: Border.all(color: palette.boardBorder),
       ),
       child: Row(
         children: [
-          _segment('Zen Mode', Icons.spa_rounded, GameMode.zen),
+          _segment('Zen', Icons.spa_rounded, GameMode.zen),
           _segment('Blitz 60s', Icons.bolt_rounded, GameMode.blitz),
         ],
       ),
@@ -329,12 +620,12 @@ class _ModeSelector extends StatelessWidget {
       child: GestureDetector(
         onTap: () => onChanged(target),
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
+          duration: const Duration(milliseconds: 190),
           curve: Curves.easeOutCubic,
-          padding: const EdgeInsets.symmetric(vertical: 12),
+          padding: const EdgeInsets.symmetric(vertical: 9),
           decoration: BoxDecoration(
             color: active ? palette.surface : Colors.transparent,
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(16),
             boxShadow: active
                 ? [
                     BoxShadow(
@@ -350,15 +641,15 @@ class _ModeSelector extends StatelessWidget {
             children: [
               Icon(
                 icon,
-                size: 16,
+                size: 15,
                 color: active ? palette.accent : palette.inkMuted,
               ),
-              const SizedBox(width: 6),
+              const SizedBox(width: 5),
               Text(
                 label,
                 style: TextStyle(
                   color: active ? palette.ink : palette.inkMuted,
-                  fontSize: 14,
+                  fontSize: 13.5,
                   fontWeight: active ? FontWeight.w600 : FontWeight.w500,
                 ),
               ),
@@ -370,65 +661,18 @@ class _ModeSelector extends StatelessWidget {
   }
 }
 
-class _StatPill extends StatelessWidget {
-  final ArrowPalette palette;
-  final String label;
-  final String value;
-
-  const _StatPill({
-    required this.palette,
-    required this.label,
-    required this.value,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-      decoration: BoxDecoration(
-        color: palette.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: palette.boardBorder),
-      ),
-      child: Column(
-        children: [
-          Text(
-            label,
-            style: TextStyle(
-              color: palette.inkSubtle,
-              fontSize: 10,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 1.0,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            value,
-            style: TextStyle(
-              color: palette.ink,
-              fontSize: 20,
-              fontWeight: FontWeight.w700,
-              height: 1.1,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _MiniIconButton extends StatelessWidget {
+class _UtilityIconButton extends StatelessWidget {
   final ArrowPalette palette;
   final IconData icon;
   final String tooltip;
   final bool active;
   final VoidCallback onTap;
 
-  const _MiniIconButton({
+  const _UtilityIconButton({
     required this.palette,
     required this.icon,
     required this.tooltip,
-    this.active = true,
+    required this.active,
     required this.onTap,
   });
 
@@ -438,13 +682,205 @@ class _MiniIconButton extends StatelessWidget {
       onPressed: onTap,
       tooltip: tooltip,
       style: IconButton.styleFrom(
-        backgroundColor: palette.surfaceElevated,
+        backgroundColor: palette.surface.withValues(alpha: 0.78),
         foregroundColor: active ? palette.ink : palette.inkSubtle,
         side: BorderSide(color: palette.boardBorder),
-        minimumSize: const Size(40, 40),
+        minimumSize: const Size(44, 44),
         padding: EdgeInsets.zero,
       ),
       icon: Icon(icon, size: 19),
+    );
+  }
+}
+
+class _ThemeDots extends StatelessWidget {
+  final ArrowPalette palette;
+  final List<String> unlockedIds;
+  final ValueChanged<String> onSelect;
+
+  const _ThemeDots({
+    required this.palette,
+    required this.unlockedIds,
+    required this.onSelect,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: palette.surface.withValues(alpha: 0.72),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: palette.boardBorder.withValues(alpha: 0.8)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: ArrowPalette.all.map((p) {
+          final unlocked = unlockedIds.contains(p.id);
+          final selected = p.id == palette.id;
+          return GestureDetector(
+            onTap: unlocked ? () => onSelect(p.id) : null,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                width: selected ? 18 : 15,
+                height: selected ? 18 : 15,
+                decoration: BoxDecoration(
+                  color: unlocked ? p.background : palette.boardBorder,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: selected
+                        ? palette.accent
+                        : p.inkMuted.withValues(alpha: 0.45),
+                    width: selected ? 2.2 : 1.1,
+                  ),
+                ),
+                child: unlocked
+                    ? null
+                    : Icon(Icons.lock_rounded, size: 9, color: palette.inkMuted),
+              ),
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+}
+
+class _LevelSelectSheet extends StatelessWidget {
+  final ArrowPalette palette;
+  final int currentLevel;
+  final int maxUnlockedLevel;
+  final ValueChanged<int> onSelectLevel;
+
+  const _LevelSelectSheet({
+    required this.palette,
+    required this.currentLevel,
+    required this.maxUnlockedLevel,
+    required this.onSelectLevel,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final totalShown = math.max(15, ((maxUnlockedLevel + 4) ~/ 5) * 5);
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      padding: const EdgeInsets.fromLTRB(22, 14, 22, 24),
+      decoration: BoxDecoration(
+        color: palette.surface,
+        borderRadius: BorderRadius.circular(28),
+        border: Border.all(color: palette.boardBorder, width: 1.4),
+        boxShadow: [
+          BoxShadow(
+            color: palette.shadow,
+            blurRadius: 28,
+            offset: const Offset(0, -4),
+          ),
+        ],
+      ),
+      child: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 36,
+              height: 4,
+              decoration: BoxDecoration(
+                color: palette.boardBorder,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'Select Level',
+                  style: TextStyle(
+                    color: palette.ink,
+                    fontSize: 19,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.3,
+                  ),
+                ),
+                Text(
+                  'Unlocked $maxUnlockedLevel',
+                  style: TextStyle(
+                    color: palette.inkSubtle,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 280),
+              child: GridView.builder(
+                shrinkWrap: true,
+                itemCount: totalShown,
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 5,
+                  mainAxisSpacing: 10,
+                  crossAxisSpacing: 10,
+                ),
+                itemBuilder: (context, index) {
+                  final lvl = index + 1;
+                  final unlocked = lvl <= maxUnlockedLevel;
+                  final isCurrent = lvl == currentLevel;
+                  return Material(
+                    color: isCurrent
+                        ? palette.accentSoft
+                        : (unlocked ? palette.surfaceElevated : Colors.transparent),
+                    borderRadius: BorderRadius.circular(14),
+                    child: InkWell(
+                      onTap: unlocked ? () => onSelectLevel(lvl) : null,
+                      borderRadius: BorderRadius.circular(14),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: isCurrent
+                                ? palette.accent
+                                : (unlocked
+                                    ? palette.boardBorder
+                                    : palette.boardBorder.withValues(alpha: 0.45)),
+                            width: isCurrent ? 1.8 : 1.0,
+                          ),
+                        ),
+                        child: Center(
+                          child: unlocked
+                              ? Text(
+                                  '$lvl',
+                                  style: TextStyle(
+                                    color: isCurrent ? palette.accent : palette.ink,
+                                    fontSize: 15,
+                                    fontWeight: isCurrent
+                                        ? FontWeight.w700
+                                        : FontWeight.w600,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                )
+                              : Icon(
+                                  Icons.lock_rounded,
+                                  size: 14,
+                                  color: palette.inkSubtle.withValues(alpha: 0.55),
+                                ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

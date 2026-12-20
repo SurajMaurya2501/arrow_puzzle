@@ -20,6 +20,7 @@ import 'services/storage_service.dart';
 @immutable
 class HudSnapshot {
   final int levelNumber;
+  final int maxUnlockedLevel;
   final String? levelTitle;
   final GameMode mode;
   final int lives;
@@ -45,6 +46,7 @@ class HudSnapshot {
 
   const HudSnapshot({
     required this.levelNumber,
+    required this.maxUnlockedLevel,
     this.levelTitle,
     required this.mode,
     required this.lives,
@@ -741,6 +743,7 @@ class ArrowFlowGame extends FlameGame {
     final level = _currentLevel;
     return HudSnapshot(
       levelNumber: _levelNumber,
+      maxUnlockedLevel: math.max(storage.maxUnlockedLevel, _levelNumber),
       levelTitle: level?.title,
       mode: _mode,
       lives: _lives,
