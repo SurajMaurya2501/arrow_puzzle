@@ -1,9 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../game/arrow_flow_game.dart';
 import '../game/logic/arrow_model.dart';
+import '../game/logic/daily_puzzle_service.dart';
 import '../game/logic/star_rating.dart';
 import '../theme/palette.dart';
 
@@ -25,6 +27,8 @@ class _WinOverlayState extends State<WinOverlay> with TickerProviderStateMixin {
   late final List<AnimationController> _starControllers;
   late final List<Animation<double>> _starScales;
   final List<Timer> _starTimers = [];
+  Timer? _toastTimer;
+  bool _showCopiedToast = false;
   late final int _earnedStars;
 
   @override
@@ -68,6 +72,7 @@ class _WinOverlayState extends State<WinOverlay> with TickerProviderStateMixin {
 
   @override
   void dispose() {
+    _toastTimer?.cancel();
     for (final timer in _starTimers) {
       timer.cancel();
     }
@@ -78,6 +83,26 @@ class _WinOverlayState extends State<WinOverlay> with TickerProviderStateMixin {
     super.dispose();
   }
 
+  Future<void> _copyShareSummary(HudSnapshot hud) async {
+    final earnedStars =
+        hud.earnedStars.clamp(StarRating.minStars, StarRating.maxStars);
+    final summary = DailyPuzzleService.formatShareSummary(
+      dailyNumber: hud.dailyNumber,
+      stars: earnedStars,
+      mistakes: hud.mistakesMade,
+      maxFlowCombo: hud.maxCombo,
+    );
+    await Clipboard.setData(ClipboardData(text: summary));
+    await HapticFeedback.selectionClick();
+    if (!mounted) return;
+    _toastTimer?.cancel();
+    setState(() => _showCopiedToast = true);
+    _toastTimer = Timer(const Duration(seconds: 2), () {
+      if (!mounted) return;
+      setState(() => _showCopiedToast = false);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<HudSnapshot>(
@@ -86,7 +111,7 @@ class _WinOverlayState extends State<WinOverlay> with TickerProviderStateMixin {
         final palette = hud.palette;
         final earnedStars =
             hud.earnedStars.clamp(StarRating.minStars, StarRating.maxStars);
-        final unlockedSageNow = hud.levelNumber == 4;
+        final unlockedSageNow = !hud.isDailyPuzzle && hud.levelNumber == 4;
 
         return ColoredBox(
           color: palette.background.withValues(alpha: 0.58),
@@ -166,7 +191,9 @@ class _WinOverlayState extends State<WinOverlay> with TickerProviderStateMixin {
 
                     const SizedBox(height: 12),
                     Text(
-                      'Level ${hud.levelNumber} Cleared',
+                      hud.isDailyPuzzle
+                          ? 'Daily #${hud.dailyNumber} Cleared'
+                          : 'Level ${hud.levelNumber} Cleared',
                       style: TextStyle(
                         color: palette.ink,
                         fontSize: 24,
@@ -259,92 +286,206 @@ class _WinOverlayState extends State<WinOverlay> with TickerProviderStateMixin {
                     ],
 
                     const SizedBox(height: 22),
-                    SizedBox(
-                      width: double.infinity,
-                      height: 52,
-                      child: FilledButton(
-                        onPressed: widget.game.nextLevel,
-                        style: FilledButton.styleFrom(
-                          backgroundColor: palette.ink,
-                          foregroundColor: palette.background,
-                          elevation: 0,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                        ),
-                        child: const Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Text(
-                              'Next Level',
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            SizedBox(width: 8),
-                            Icon(Icons.arrow_forward_rounded, size: 19),
-                          ],
-                        ),
-                      ),
-                    ),
-                    if (earnedStars < 3) ...[
-                      const SizedBox(height: 10),
+                    if (hud.isDailyPuzzle) ...[
                       SizedBox(
                         width: double.infinity,
-                        height: 44,
-                        child: OutlinedButton.icon(
-                          onPressed: widget.game.restartLevel,
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: palette.starGold,
-                            side: BorderSide(
-                              color: palette.starGold.withValues(alpha: 0.55),
-                              width: 1.3,
-                            ),
+                        height: 52,
+                        child: FilledButton.icon(
+                          onPressed: () => _copyShareSummary(hud),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: palette.ink,
+                            foregroundColor: palette.background,
+                            elevation: 0,
                             shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
+                              borderRadius: BorderRadius.circular(16),
                             ),
                           ),
-                          icon: const Icon(Icons.star_rounded, size: 18),
+                          icon: const Icon(Icons.share_rounded, size: 19),
                           label: const Text(
-                            'Replay for 3★',
+                            'Share',
                             style: TextStyle(
-                              fontSize: 14,
+                              fontSize: 16,
                               fontWeight: FontWeight.w600,
                             ),
                           ),
                         ),
                       ),
-                      const SizedBox(height: 4),
-                      TextButton(
-                        onPressed: widget.game.returnToHome,
-                        style: TextButton.styleFrom(
-                          foregroundColor: palette.inkMuted,
-                        ),
-                        child: const Text('Home'),
+                      AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 180),
+                        child: _showCopiedToast
+                            ? Padding(
+                                key: const ValueKey('copied_toast'),
+                                padding: const EdgeInsets.only(top: 8),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: palette.accentSoft,
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: palette.accent.withValues(alpha: 0.35),
+                                    ),
+                                  ),
+                                  child: Text(
+                                    'Copied to clipboard!',
+                                    style: TextStyle(
+                                      color: palette.accent,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              )
+                            : const SizedBox.shrink(key: ValueKey('empty_toast')),
                       ),
-                    ] else ...[
-                      const SizedBox(height: 8),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          TextButton(
+                      if (earnedStars < 3) ...[
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          width: double.infinity,
+                          height: 44,
+                          child: OutlinedButton.icon(
                             onPressed: widget.game.restartLevel,
-                            style: TextButton.styleFrom(
-                              foregroundColor: palette.inkMuted,
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: palette.starGold,
+                              side: BorderSide(
+                                color: palette.starGold.withValues(alpha: 0.55),
+                                width: 1.3,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
                             ),
-                            child: const Text('Replay'),
-                          ),
-                          const SizedBox(width: 8),
-                          TextButton(
-                            onPressed: widget.game.returnToHome,
-                            style: TextButton.styleFrom(
-                              foregroundColor: palette.inkMuted,
+                            icon: const Icon(Icons.star_rounded, size: 18),
+                            label: const Text(
+                              'Replay for 3★',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
-                            child: const Text('Home'),
                           ),
-                        ],
+                        ),
+                        const SizedBox(height: 4),
+                        TextButton(
+                          onPressed: widget.game.returnToHome,
+                          style: TextButton.styleFrom(
+                            foregroundColor: palette.inkMuted,
+                          ),
+                          child: const Text('Home'),
+                        ),
+                      ] else ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            TextButton(
+                              onPressed: widget.game.restartLevel,
+                              style: TextButton.styleFrom(
+                                foregroundColor: palette.inkMuted,
+                              ),
+                              child: const Text('Replay'),
+                            ),
+                            const SizedBox(width: 8),
+                            TextButton(
+                              onPressed: widget.game.returnToHome,
+                              style: TextButton.styleFrom(
+                                foregroundColor: palette.inkMuted,
+                              ),
+                              child: const Text('Home'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ] else ...[
+                      SizedBox(
+                        width: double.infinity,
+                        height: 52,
+                        child: FilledButton(
+                          onPressed: widget.game.nextLevel,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: palette.ink,
+                            foregroundColor: palette.background,
+                            elevation: 0,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                          ),
+                          child: const Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Text(
+                                'Next Level',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              SizedBox(width: 8),
+                              Icon(Icons.arrow_forward_rounded, size: 19),
+                            ],
+                          ),
+                        ),
                       ),
+                      if (earnedStars < 3) ...[
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          width: double.infinity,
+                          height: 44,
+                          child: OutlinedButton.icon(
+                            onPressed: widget.game.restartLevel,
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: palette.starGold,
+                              side: BorderSide(
+                                color: palette.starGold.withValues(alpha: 0.55),
+                                width: 1.3,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            icon: const Icon(Icons.star_rounded, size: 18),
+                            label: const Text(
+                              'Replay for 3★',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        TextButton(
+                          onPressed: widget.game.returnToHome,
+                          style: TextButton.styleFrom(
+                            foregroundColor: palette.inkMuted,
+                          ),
+                          child: const Text('Home'),
+                        ),
+                      ] else ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            TextButton(
+                              onPressed: widget.game.restartLevel,
+                              style: TextButton.styleFrom(
+                                foregroundColor: palette.inkMuted,
+                              ),
+                              child: const Text('Replay'),
+                            ),
+                            const SizedBox(width: 8),
+                            TextButton(
+                              onPressed: widget.game.returnToHome,
+                              style: TextButton.styleFrom(
+                                foregroundColor: palette.inkMuted,
+                              ),
+                              child: const Text('Home'),
+                            ),
+                          ],
+                        ),
+                      ],
                     ],
                   ],
                 ),

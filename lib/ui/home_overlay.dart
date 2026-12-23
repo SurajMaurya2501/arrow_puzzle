@@ -9,7 +9,9 @@ import '../game/logic/arrow_model.dart';
 import '../theme/app_theme.dart';
 import '../theme/palette.dart';
 import 'home_background_painter.dart';
+import 'overlays/daily_calendar_overlay.dart';
 import 'overlays/how_to_play_overlay.dart';
+import 'overlays/stats_overlay.dart';
 import 'widgets/animated_theme_background.dart';
 import 'widgets/theme_picker_sheet.dart';
 
@@ -143,6 +145,35 @@ class _HomeOverlayState extends State<HomeOverlay>
       selectedMode: mode,
       levelOverride: levelOverride,
       forceRestart: forceRestart,
+    );
+  }
+
+  Future<void> _launchDailyPuzzle() async {
+    if (_isExiting || _isGuideOpen) return;
+    _isExiting = true;
+    await HapticFeedback.lightImpact();
+
+    await _exitController.forward();
+    if (!mounted) return;
+    widget.game.startDailyPuzzle();
+  }
+
+  void _openDailyCalendar() {
+    if (_isExiting || _isGuideOpen) return;
+    HapticFeedback.selectionClick();
+    showDailyCalendarOverlay(
+      context: context,
+      game: widget.game,
+      onPlayToday: _launchDailyPuzzle,
+    );
+  }
+
+  void _openStats() {
+    if (_isExiting || _isGuideOpen) return;
+    HapticFeedback.selectionClick();
+    showStatsOverlay(
+      context: context,
+      game: widget.game,
     );
   }
 
@@ -347,7 +378,21 @@ class _HomeOverlayState extends State<HomeOverlay>
                         ),
                       ),
 
-                      const SizedBox(height: 18),
+                      const SizedBox(height: 12),
+
+                      // Compact Daily Puzzle entry pill below main CTA.
+                      _StaggeredSlot(
+                        animation: _staggerFade(0.40, 0.90),
+                        offsetY: 18,
+                        child: _DailyPillButton(
+                          palette: palette,
+                          isCompleted: hud.isTodayDailyCompleted,
+                          streak: hud.currentDailyStreak,
+                          onTap: _openDailyCalendar,
+                        ),
+                      ),
+
+                      const SizedBox(height: 16),
 
                       // Secondary controls: Zen/Blitz pill + compact utility icons.
                       _StaggeredSlot(
@@ -414,7 +459,15 @@ class _HomeOverlayState extends State<HomeOverlay>
                                   active: true,
                                   onTap: () => _openLevelSelect(hud),
                                 ),
-                                const SizedBox(width: 12),
+                                const SizedBox(width: 10),
+                                _UtilityIconButton(
+                                  palette: palette,
+                                  icon: Icons.emoji_events_outlined,
+                                  tooltip: 'Stats',
+                                  active: true,
+                                  onTap: _openStats,
+                                ),
+                                const SizedBox(width: 10),
                                 _UtilityIconButton(
                                   palette: palette,
                                   icon: Icons.help_outline_rounded,
@@ -758,6 +811,86 @@ class _ModeSelector extends StatelessWidget {
                   fontWeight: active ? FontWeight.w600 : FontWeight.w500,
                 ),
               ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DailyPillButton extends StatelessWidget {
+  final ArrowPalette palette;
+  final bool isCompleted;
+  final int streak;
+  final VoidCallback onTap;
+
+  const _DailyPillButton({
+    required this.palette,
+    required this.isCompleted,
+    required this.streak,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: palette.surface.withValues(alpha: 0.80),
+      borderRadius: BorderRadius.circular(20),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(20),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: isCompleted
+                  ? palette.accent.withValues(alpha: 0.45)
+                  : palette.boardBorder,
+              width: 1.2,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                isCompleted
+                    ? Icons.check_circle_rounded
+                    : Icons.calendar_today_rounded,
+                size: 15,
+                color: isCompleted ? palette.accent : palette.ink,
+              ),
+              const SizedBox(width: 7),
+              Text(
+                'Daily',
+                style: TextStyle(
+                  color: palette.ink,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0.1,
+                ),
+              ),
+              const SizedBox(width: 6),
+              if (!isCompleted)
+                Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    color: palette.accent,
+                    shape: BoxShape.circle,
+                  ),
+                )
+              else if (streak > 0)
+                Text(
+                  '🔥 $streak',
+                  style: TextStyle(
+                    color: palette.starGold,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
             ],
           ),
         ),

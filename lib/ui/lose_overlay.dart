@@ -24,9 +24,12 @@ class LoseOverlay extends StatelessWidget {
         final title = isDeadlocked
             ? 'Board Deadlocked'
             : (isTimeout ? "Time's Up" : 'Out of Hearts');
+        final stageLabel = hud.isDailyPuzzle
+            ? 'Daily #${hud.dailyNumber}'
+            : 'Level ${hud.levelNumber}';
         final subtitle = isDeadlocked
             ? 'Arrows Cleared: ${hud.arrowsCleared} / ${hud.totalArrows}'
-            : '${hud.remainingArrows} arrow${hud.remainingArrows == 1 ? '' : 's'} left on Level ${hud.levelNumber}';
+            : '${hud.remainingArrows} arrow${hud.remainingArrows == 1 ? '' : 's'} left on $stageLabel';
         final buttonLabel = isDeadlocked ? 'Retry Level' : 'Try Again';
 
         return ColoredBox(

@@ -12,6 +12,7 @@ import 'components/deflector_component.dart';
 import 'components/particle_burst.dart';
 import 'logic/arrow_model.dart';
 import 'logic/board_engine.dart';
+import 'logic/daily_puzzle_service.dart';
 import 'logic/level_generator.dart';
 import 'logic/star_rating.dart';
 import 'services/feedback_service.dart';
@@ -60,6 +61,21 @@ class HudSnapshot {
   final bool hasSavedBoard;
   final int savedArrowsLeft;
   final GameMode? savedBoardMode;
+  final bool isDailyPuzzle;
+  final int dailyNumber;
+  final String todayDateKey;
+  final int todayDailyNumber;
+  final bool isTodayDailyCompleted;
+  final int todayDailyStars;
+  final int currentDailyStreak;
+  final int longestDailyStreak;
+  final List<String> completedDailyDates;
+  final Map<String, int> dailyStars;
+  final int totalLevelsCleared;
+  final int totalArrowsCleared;
+  final int longestFlowCombo;
+  final int perfectBoardsCount;
+  final int totalDailyCompleted;
 
   const HudSnapshot({
     required this.levelNumber,
@@ -101,6 +117,21 @@ class HudSnapshot {
     this.hasSavedBoard = false,
     this.savedArrowsLeft = 0,
     this.savedBoardMode,
+    this.isDailyPuzzle = false,
+    this.dailyNumber = 1,
+    this.todayDateKey = '',
+    this.todayDailyNumber = 1,
+    this.isTodayDailyCompleted = false,
+    this.todayDailyStars = 0,
+    this.currentDailyStreak = 0,
+    this.longestDailyStreak = 0,
+    this.completedDailyDates = const [],
+    this.dailyStars = const {},
+    this.totalLevelsCleared = 0,
+    this.totalArrowsCleared = 0,
+    this.longestFlowCombo = 0,
+    this.perfectBoardsCount = 0,
+    this.totalDailyCompleted = 0,
   });
 
   int get arrowsCleared => math.max(0, totalArrows - remainingArrows);
@@ -281,6 +312,7 @@ class ArrowFlowGame extends FlameGame {
   static const double blitzComboBonusSeconds = 2.0;
 
   final LevelGenerator levelGenerator;
+  final DailyPuzzleService dailyPuzzleService;
   final FeedbackService feedback;
   final StorageService storage;
 
@@ -305,6 +337,16 @@ class ArrowFlowGame extends FlameGame {
   Map<int, int> _cachedLevelStars = const {};
   int _cachedTotalStars = 0;
   int _cachedPerfectLevelsCount = 0;
+  List<String> _cachedCompletedDailyDates = const [];
+  Map<String, int> _cachedDailyStars = const {};
+  int _cachedCurrentStreak = 0;
+  int _cachedLongestStreak = 0;
+  int _cachedTotalArrowsCleared = 0;
+  int _cachedLongestFlowCombo = 0;
+  bool _isDailyPuzzle = false;
+  DateTime? _dailyDate;
+  String? _dailyDateKey;
+  int _dailyNumber = 1;
   SavedBoardState? _savedBoardState;
   double _blitzSecondsLeft = blitzInitialSeconds;
   int _lastDisplayedSecond = 60;
@@ -342,9 +384,11 @@ class ArrowFlowGame extends FlameGame {
 
   ArrowFlowGame({
     LevelGenerator? levelGenerator,
+    DailyPuzzleService? dailyPuzzleService,
     FeedbackService? feedback,
     StorageService? storage,
   }) : levelGenerator = levelGenerator ?? const LevelGenerator(),
+       dailyPuzzleService = dailyPuzzleService ?? const DailyPuzzleService(),
        feedback = feedback ?? FeedbackService(),
        storage = storage ?? StorageService() {
     themeIdNotifier = ValueNotifier<String>(_palette.id);
@@ -377,6 +421,7 @@ class ArrowFlowGame extends FlameGame {
     themeIdNotifier.value = _palette.id;
     _levelNumber = storage.currentLevel;
     _syncStarStatsFromStorage();
+    _syncDailyAndPersonalStatsFromStorage();
     _savedBoardState = storage.loadSavedBoardStateFor(levelNumber: _levelNumber);
 
     _boardSurface = _BoardSurfaceComponent(this);
@@ -463,6 +508,9 @@ class ArrowFlowGame extends FlameGame {
 
     _mode = targetMode;
     _levelNumber = targetLevel;
+    _isDailyPuzzle = false;
+    _dailyDate = null;
+    _dailyDateKey = null;
     _isTransitioning = false;
     _isOnHome = false;
 
@@ -483,8 +531,34 @@ class ArrowFlowGame extends FlameGame {
     _loadLevelInternal(targetLevel, resetScore: true, markPlaying: true);
   }
 
+  /// Launches the deterministic offline Daily Puzzle without disturbing the
+  /// player's campaign level progress or saved mid-level campaign board.
+  void startDailyPuzzle({DateTime? date}) {
+    final targetDate = DailyPuzzleService.normalizeDate(date ?? DateTime.now());
+    _isDailyPuzzle = true;
+    _dailyDate = targetDate;
+    _dailyDateKey = DailyPuzzleService.dateKey(targetDate);
+    _dailyNumber = DailyPuzzleService.dailyNumber(targetDate);
+    _mode = GameMode.zen;
+    _isTransitioning = false;
+    _isOnHome = false;
+    _score = 0;
+
+    overlays.remove(overlayHome);
+    overlays.remove(overlayWin);
+    overlays.remove(overlayLose);
+    overlays.add(overlayHud);
+
+    final dailyLevel = dailyPuzzleService.generateDailyPuzzle(
+      date: targetDate,
+      generator: levelGenerator,
+    );
+    _loadCustomLevelInternal(dailyLevel, resetScore: true, markPlaying: true);
+  }
+
   /// Called by [WidgetsBindingObserver] when the app enters background/inactive.
   void saveActiveGameIfNeeded() {
+    if (_isDailyPuzzle) return;
     if (_isPlaying && !_isTransitioning && _engine != null && !_engine!.isCleared && _lives > 0) {
       _persistBoardState();
     }
@@ -545,6 +619,9 @@ class ArrowFlowGame extends FlameGame {
     _isOnHome = true;
     _isTransitioning = false;
     _isGuidePaused = false;
+    _isDailyPuzzle = false;
+    _dailyDate = null;
+    _dailyDateKey = null;
     _pendingMechanicQueue.clear();
     pendingMechanicTipNotifier.value = null;
     _activeHint = null;
@@ -552,16 +629,29 @@ class ArrowFlowGame extends FlameGame {
     overlays.remove(overlayWin);
     overlays.remove(overlayLose);
     overlays.add(overlayHome);
+    _syncStarStatsFromStorage();
+    _syncDailyAndPersonalStatsFromStorage();
+    // Restore background board preview to the campaign level so home stays clean.
+    _loadLevelInternal(_levelNumber, resetScore: false, markPlaying: false);
     _publishSnapshot();
   }
 
   void restartLevel() {
     _isTransitioning = false;
-    _clearSavedBoardState();
     overlays.remove(overlayWin);
     overlays.remove(overlayLose);
     overlays.add(overlayHud);
 
+    if (_isDailyPuzzle && _dailyDate != null) {
+      final dailyLevel = dailyPuzzleService.generateDailyPuzzle(
+        date: _dailyDate,
+        generator: levelGenerator,
+      );
+      _loadCustomLevelInternal(dailyLevel, resetScore: true, markPlaying: true);
+      return;
+    }
+
+    _clearSavedBoardState();
     if (_mode == GameMode.blitz) {
       _blitzSecondsLeft = blitzInitialSeconds;
       _lastDisplayedSecond = blitzInitialSeconds.ceil();
@@ -706,6 +796,19 @@ class ArrowFlowGame extends FlameGame {
     required bool resetScore,
     required bool markPlaying,
   }) {
+    final level = levelGenerator.generateLevel(levelNumber);
+    _loadCustomLevelInternal(
+      level,
+      resetScore: resetScore,
+      markPlaying: markPlaying,
+    );
+  }
+
+  void _loadCustomLevelInternal(
+    LevelData level, {
+    required bool resetScore,
+    required bool markPlaying,
+  }) {
     for (final comp in _arrowComponents.values) {
       comp.removeFromParent();
     }
@@ -716,7 +819,7 @@ class ArrowFlowGame extends FlameGame {
     _deflectorComponents.clear();
     children.whereType<ParticleBurstComponent>().forEach((p) => p.removeFromParent());
 
-    _currentLevel = levelGenerator.generateLevel(levelNumber);
+    _currentLevel = level;
     _engine = BoardEngine.fromLevel(_currentLevel!);
     _totalArrows = _currentLevel!.arrows.length;
     _lives = maxLives;
@@ -772,7 +875,8 @@ class ArrowFlowGame extends FlameGame {
       add(comp);
     }
 
-    if (markPlaying) {
+    if (markPlaying && !_isDailyPuzzle) {
+      final levelNumber = level.levelNumber;
       if (_currentLevel!.hasDeflectors && levelNumber <= 6) {
         _showBanner('Arrows bounce off angled Deflector mirrors');
       } else if (_currentLevel!.hasTwins && levelNumber <= 9) {
@@ -782,6 +886,8 @@ class ArrowFlowGame extends FlameGame {
       } else if (levelNumber == 7 && _currentLevel!.hasPivots) {
         _showBanner('Tap Pivot arrows to rotate safely');
       }
+      _checkFirstEncounterMechanics(_currentLevel!);
+    } else if (markPlaying && _isDailyPuzzle) {
       _checkFirstEncounterMechanics(_currentLevel!);
     }
 
@@ -807,6 +913,12 @@ class ArrowFlowGame extends FlameGame {
         // Twin pair escape counts as a single combo step (+2 arrows cleared).
         _combo += 1;
         if (_combo > _maxCombo) _maxCombo = _combo;
+        if (_combo > _cachedLongestFlowCombo) {
+          _cachedLongestFlowCombo = _combo;
+          unawaited(storage.recordFlowCombo(_combo));
+        }
+        _cachedTotalArrowsCleared += clearedList.length;
+        unawaited(storage.addArrowsCleared(clearedList.length));
 
         final basePoints = (10 + math.min(_combo - 1, 10) * 5) * clearedList.length;
         _score += basePoints;
@@ -991,7 +1103,9 @@ class ArrowFlowGame extends FlameGame {
     _isTransitioning = true;
     _isPlaying = false;
     _activeHint = null;
-    _clearSavedBoardState();
+    if (!_isDailyPuzzle) {
+      _clearSavedBoardState();
+    }
 
     // Award a crisp level bonus for remaining lives.
     _score += _lives * 25;
@@ -999,22 +1113,53 @@ class ArrowFlowGame extends FlameGame {
       mistakesMade: _mistakesMade,
       hintsUsed: _hintsUsed,
     );
-    final previousBest = storage.getLevelStars(_levelNumber);
-    _isNewBestStars = _earnedStars > previousBest;
-    if (_isNewBestStars) {
-      final updated = Map<int, int>.from(_cachedLevelStars);
-      updated[_levelNumber] = _earnedStars;
-      _cachedLevelStars = Map.unmodifiable(updated);
-      _recomputeStarAggregates();
-    }
-    unawaited(storage.saveLevelStars(_levelNumber, _earnedStars));
 
-    if (_mode == GameMode.blitz) {
-      unawaited(storage.setBestBlitzScore(_score));
+    if (_isDailyPuzzle && _dailyDateKey != null) {
+      final dateKey = _dailyDateKey!;
+      final previousBest = _cachedDailyStars[dateKey] ?? 0;
+      _isNewBestStars = _earnedStars > previousBest;
+
+      final updatedDates = List<String>.from(_cachedCompletedDailyDates);
+      if (!updatedDates.contains(dateKey)) {
+        updatedDates
+          ..add(dateKey)
+          ..sort();
+      }
+      _cachedCompletedDailyDates = List.unmodifiable(updatedDates);
+
+      if (_isNewBestStars) {
+        final updatedStars = Map<String, int>.from(_cachedDailyStars);
+        updatedStars[dateKey] = _earnedStars;
+        _cachedDailyStars = Map.unmodifiable(updatedStars);
+      }
+
+      _cachedCurrentStreak =
+          DailyPuzzleService.computeCurrentStreak(_cachedCompletedDailyDates);
+      final computedLongest =
+          DailyPuzzleService.computeLongestStreak(_cachedCompletedDailyDates);
+      if (computedLongest > _cachedLongestStreak) {
+        _cachedLongestStreak = computedLongest;
+      }
+
+      unawaited(storage.recordDailyCompletion(dateKey, _earnedStars));
+    } else {
+      final previousBest = storage.getLevelStars(_levelNumber);
+      _isNewBestStars = _earnedStars > previousBest;
+      if (_isNewBestStars) {
+        final updated = Map<int, int>.from(_cachedLevelStars);
+        updated[_levelNumber] = _earnedStars;
+        _cachedLevelStars = Map.unmodifiable(updated);
+        _recomputeStarAggregates();
+      }
+      unawaited(storage.saveLevelStars(_levelNumber, _earnedStars));
+
+      if (_mode == GameMode.blitz) {
+        unawaited(storage.setBestBlitzScore(_score));
+      }
+      unawaited(storage.setCurrentLevel(_levelNumber + 1));
     }
+
     unawaited(storage.setHighScore(_score));
-    unawaited(storage.setCurrentLevel(_levelNumber + 1));
-
     unawaited(feedback.playLevelClear());
 
     final center = Vector2(_boardRect.center.dx, _boardRect.center.dy);
@@ -1046,7 +1191,9 @@ class ArrowFlowGame extends FlameGame {
     _isDeadlocked = isDeadlocked;
     _gameOverReason = reason;
     _activeHint = null;
-    _clearSavedBoardState();
+    if (!_isDailyPuzzle) {
+      _clearSavedBoardState();
+    }
     _showBanner(reason);
 
     if (_mode == GameMode.blitz) {
@@ -1147,6 +1294,7 @@ class ArrowFlowGame extends FlameGame {
   }
 
   void _persistBoardState() {
+    if (_isDailyPuzzle) return;
     final engine = _engine;
     if (engine == null || engine.isCleared || _lives <= 0) return;
 
@@ -1287,12 +1435,32 @@ class ArrowFlowGame extends FlameGame {
     _cachedPerfectLevelsCount = perfect;
   }
 
+  void _syncDailyAndPersonalStatsFromStorage() {
+    _cachedCompletedDailyDates = List.unmodifiable(storage.completedDailyDates);
+    _cachedDailyStars = Map.unmodifiable(storage.dailyStars);
+    _cachedCurrentStreak = storage.currentDailyStreak;
+    _cachedLongestStreak = storage.longestDailyStreak;
+    _cachedTotalArrowsCleared = storage.totalArrowsCleared;
+    _cachedLongestFlowCombo = storage.longestFlowCombo;
+  }
+
   void _publishSnapshot() {
     hudNotifier.value = _buildSnapshot();
   }
 
   HudSnapshot _buildSnapshot() {
     final level = _currentLevel;
+    final today = DailyPuzzleService.normalizeDate(DateTime.now());
+    final todayKey = DailyPuzzleService.dateKey(today);
+    final todayNum = DailyPuzzleService.dailyNumber(today);
+    final todayStars = _cachedDailyStars[todayKey] ?? 0;
+    final isTodayDone = _cachedCompletedDailyDates.contains(todayKey);
+
+    var dailyPerfectCount = 0;
+    for (final stars in _cachedDailyStars.values) {
+      if (stars >= StarRating.maxStars) dailyPerfectCount += 1;
+    }
+
     return HudSnapshot(
       levelNumber: _levelNumber,
       maxUnlockedLevel: math.max(storage.maxUnlockedLevel, _levelNumber),
@@ -1336,6 +1504,21 @@ class ArrowFlowGame extends FlameGame {
           _savedBoardState!.isValid,
       savedArrowsLeft: _savedBoardState?.remainingArrows ?? 0,
       savedBoardMode: _savedBoardState?.mode,
+      isDailyPuzzle: _isDailyPuzzle,
+      dailyNumber: _isDailyPuzzle ? _dailyNumber : todayNum,
+      todayDateKey: todayKey,
+      todayDailyNumber: todayNum,
+      isTodayDailyCompleted: isTodayDone,
+      todayDailyStars: todayStars,
+      currentDailyStreak: _cachedCurrentStreak,
+      longestDailyStreak: _cachedLongestStreak,
+      completedDailyDates: _cachedCompletedDailyDates,
+      dailyStars: _cachedDailyStars,
+      totalLevelsCleared: _cachedLevelStars.length,
+      totalArrowsCleared: _cachedTotalArrowsCleared,
+      longestFlowCombo: _cachedLongestFlowCombo,
+      perfectBoardsCount: _cachedPerfectLevelsCount + dailyPerfectCount,
+      totalDailyCompleted: _cachedCompletedDailyDates.length,
     );
   }
 }

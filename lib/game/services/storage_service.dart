@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../theme/app_theme.dart';
 import '../logic/arrow_model.dart';
+import '../logic/daily_puzzle_service.dart';
 
 /// Lightweight JSON-serializable snapshot of an in-progress board so players
 /// can resume exactly where they left off.
@@ -166,6 +167,11 @@ class StorageService {
   static const _kSeenMechanics = 'af_seen_mechanics';
   static const _kLevelStars = 'af_level_stars';
   static const _kSavedBoardState = 'af_saved_board_state';
+  static const _kCompletedDailyDates = 'af_completed_daily_dates';
+  static const _kDailyStars = 'af_daily_stars';
+  static const _kLongestDailyStreak = 'af_longest_daily_streak';
+  static const _kTotalArrowsCleared = 'af_total_arrows_cleared';
+  static const _kLongestFlowCombo = 'af_longest_flow_combo';
 
   SharedPreferences? _prefs;
 
@@ -358,5 +364,142 @@ class StorageService {
   /// Immediately removes any persisted mid-level board snapshot.
   Future<void> clearSavedBoardState() async {
     await _prefs?.remove(_kSavedBoardState);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Daily Puzzle Progress & Streak Persistence
+  // ---------------------------------------------------------------------------
+
+  /// Returns all completed daily puzzle dates as `'YYYY-MM-DD'` strings.
+  List<String> get completedDailyDates {
+    try {
+      final stored = _prefs?.getStringList(_kCompletedDailyDates);
+      if (stored == null || stored.isEmpty) return <String>[];
+      final unique = <String>{};
+      for (final raw in stored) {
+        if (DailyPuzzleService.parseDateKey(raw) != null) {
+          unique.add(raw);
+        }
+      }
+      return unique.toList()..sort();
+    } catch (_) {
+      return <String>[];
+    }
+  }
+
+  /// Returns the best 1–3★ rating for each completed daily date.
+  Map<String, int> get dailyStars {
+    final raw = _prefs?.getString(_kDailyStars);
+    if (raw == null || raw.isEmpty) return <String, int>{};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return <String, int>{};
+      final result = <String, int>{};
+      for (final entry in decoded.entries) {
+        final key = entry.key.toString();
+        if (DailyPuzzleService.parseDateKey(key) == null) continue;
+        final stars = entry.value is int
+            ? entry.value as int
+            : int.tryParse(entry.value.toString());
+        if (stars != null && stars > 0) {
+          result[key] = stars.clamp(1, 3);
+        }
+      }
+      return result;
+    } catch (_) {
+      return <String, int>{};
+    }
+  }
+
+  /// Returns the best star rating saved for [dateKey] (0 if unplayed).
+  int getDailyStars(String dateKey) => dailyStars[dateKey] ?? 0;
+
+  /// Returns `true` if the daily puzzle for [dateKey] has been completed.
+  bool isDailyCompleted(String dateKey) =>
+      completedDailyDates.contains(dateKey);
+
+  /// Active daily streak computed cleanly from [completedDailyDates].
+  /// Keeps the streak alive if yesterday was completed and today is unplayed.
+  int get currentDailyStreak =>
+      DailyPuzzleService.computeCurrentStreak(completedDailyDates);
+
+  /// All-time longest daily streak across history.
+  int get longestDailyStreak {
+    final computed =
+        DailyPuzzleService.computeLongestStreak(completedDailyDates);
+    final stored = _prefs?.getInt(_kLongestDailyStreak) ?? 0;
+    return computed > stored ? computed : stored;
+  }
+
+  /// Records a completed Daily Puzzle date and updates best stars + streak.
+  /// Returns `true` when [stars] is a new personal best for that date.
+  Future<bool> recordDailyCompletion(String dateKey, int stars) async {
+    final clamped = stars.clamp(1, 3);
+
+    final dates = completedDailyDates.toSet();
+    final isNewDate = dates.add(dateKey);
+    if (isNewDate) {
+      await _prefs?.setStringList(
+        _kCompletedDailyDates,
+        dates.toList()..sort(),
+      );
+    }
+
+    final starsMap = dailyStars;
+    final previous = starsMap[dateKey] ?? 0;
+    final isNewBest = clamped > previous;
+    if (isNewBest) {
+      starsMap[dateKey] = clamped;
+      await _prefs?.setString(_kDailyStars, jsonEncode(starsMap));
+    }
+
+    final computedLongest = DailyPuzzleService.computeLongestStreak(dates);
+    final storedLongest = _prefs?.getInt(_kLongestDailyStreak) ?? 0;
+    if (computedLongest > storedLongest) {
+      await _prefs?.setInt(_kLongestDailyStreak, computedLongest);
+    }
+
+    return isNewBest;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Personal Stats Tracking
+  // ---------------------------------------------------------------------------
+
+  /// Total unique campaign levels cleared (from saved star ratings).
+  int get totalLevelsCleared => levelStars.length;
+
+  /// Cumulative lifetime arrows escaped across all modes.
+  int get totalArrowsCleared => _prefs?.getInt(_kTotalArrowsCleared) ?? 0;
+
+  /// All-time highest Flow combo streak across all modes.
+  int get longestFlowCombo => _prefs?.getInt(_kLongestFlowCombo) ?? 0;
+
+  /// Total completed daily puzzles.
+  int get totalDailyCompleted => completedDailyDates.length;
+
+  /// Total stars earned across campaign levels (reuses 3-Star Mastery helper).
+  int get totalStars => getTotalStars();
+
+  /// Total 3★ perfect clears across campaign levels and daily puzzles.
+  int get perfectBoardsCount {
+    var count = getPerfectLevelsCount();
+    for (final stars in dailyStars.values) {
+      if (stars >= 3) count += 1;
+    }
+    return count;
+  }
+
+  /// Increments the lifetime arrows escaped counter by [count].
+  Future<void> addArrowsCleared(int count) async {
+    if (count <= 0) return;
+    final next = totalArrowsCleared + count;
+    await _prefs?.setInt(_kTotalArrowsCleared, next);
+  }
+
+  /// Updates the all-time best Flow combo if [combo] exceeds the stored record.
+  Future<void> recordFlowCombo(int combo) async {
+    if (combo <= longestFlowCombo) return;
+    await _prefs?.setInt(_kLongestFlowCombo, combo);
   }
 }

@@ -107,7 +107,9 @@ class _HudOverlayState extends State<HudOverlay> {
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     Text(
-                                      'Level ${hud.levelNumber}',
+                                      hud.isDailyPuzzle
+                                          ? 'Daily #${hud.dailyNumber}'
+                                          : 'Level ${hud.levelNumber}',
                                       style: TextStyle(
                                         color: palette.ink,
                                         fontSize: 18,
@@ -115,7 +117,7 @@ class _HudOverlayState extends State<HudOverlay> {
                                         letterSpacing: -0.4,
                                       ),
                                     ),
-                                    if (hud.levelTitle != null) ...[
+                                    if (!hud.isDailyPuzzle && hud.levelTitle != null) ...[
                                       const SizedBox(width: 8),
                                       Flexible(
                                         child: Text(

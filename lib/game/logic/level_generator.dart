@@ -341,6 +341,82 @@ class LevelGenerator {
   // Procedural Reverse-Placement Generator (Level 8+)
   // ---------------------------------------------------------------------------
 
+  /// Generates a guaranteed-solvable board using a caller-supplied [rng] seed
+  /// and explicit mechanic counts. Used by DailyPuzzleService so every player
+  /// gets the exact same deterministic board for a given local date.
+  LevelData generateSeededLevel({
+    required int levelNumber,
+    required int rows,
+    required int cols,
+    required Random rng,
+    double density = 0.64,
+    int deflectorCount = 2,
+    int twinPairCount = 1,
+    int keyLockPairs = 1,
+    int pivotCount = 2,
+    String? title,
+  }) {
+    final totalCells = rows * cols;
+    final clampedDensity = density.clamp(0.45, 0.78);
+    final targetCount = max(14, (totalCells * clampedDensity).round());
+    final baseSeed = rng.nextInt(1 << 30);
+
+    for (var attempt = 0; attempt < 32; attempt++) {
+      final attemptRng = Random(baseSeed ^ (attempt * 104729 + 17));
+      final candidate = _buildReversePlacedLevel(
+        levelNumber: levelNumber,
+        rows: rows,
+        cols: cols,
+        targetCount: targetCount,
+        deflectorCount: deflectorCount,
+        twinPairCount: twinPairCount,
+        keyLockPairs: keyLockPairs,
+        pivotCount: pivotCount,
+        rng: attemptRng,
+      );
+
+      if (candidate != null) {
+        final verifier = BoardEngine.fromLevel(candidate);
+        if (verifier.isSolvable()) {
+          return LevelData(
+            levelNumber: candidate.levelNumber,
+            rows: candidate.rows,
+            cols: candidate.cols,
+            arrows: candidate.arrows,
+            deflectors: candidate.deflectors,
+            isHandcrafted: false,
+            title: title,
+          );
+        }
+      }
+    }
+
+    // Safe guaranteed-solvable fallback preserving the chosen grid size and
+    // core mechanics.
+    final fallbackRng = Random(baseSeed ^ 31337);
+    final fallback = _buildReversePlacedLevel(
+      levelNumber: levelNumber,
+      rows: rows,
+      cols: cols,
+      targetCount: max(12, (totalCells * 0.50).round()),
+      deflectorCount: min(1, deflectorCount),
+      twinPairCount: min(1, twinPairCount),
+      keyLockPairs: 0,
+      pivotCount: min(1, pivotCount),
+      rng: fallbackRng,
+    )!;
+
+    return LevelData(
+      levelNumber: fallback.levelNumber,
+      rows: fallback.rows,
+      cols: fallback.cols,
+      arrows: fallback.arrows,
+      deflectors: fallback.deflectors,
+      isHandcrafted: false,
+      title: title,
+    );
+  }
+
   LevelData _generateProceduralLevel(int levelNumber) {
     final (rows, cols) = dimensionsForLevel(levelNumber);
     final totalCells = rows * cols;
