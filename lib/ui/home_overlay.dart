@@ -6,8 +6,11 @@ import 'package:flutter/services.dart';
 
 import '../game/arrow_flow_game.dart';
 import '../game/logic/arrow_model.dart';
+import '../theme/app_theme.dart';
 import '../theme/palette.dart';
 import 'home_background_painter.dart';
+import 'widgets/animated_theme_background.dart';
+import 'widgets/theme_picker_sheet.dart';
 
 /// Live animated home overlay powered by [HomeBackgroundPainter] inside a
 /// [RepaintBoundary] with staggered entrance, breathing CTA, and smooth exit.
@@ -104,7 +107,7 @@ class _HomeOverlayState extends State<HomeOverlay>
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
       builder: (ctx) => _LevelSelectSheet(
-        palette: hud.palette,
+        palette: ArrowPalette.obsidianFlow,
         currentLevel: hud.levelNumber,
         maxUnlockedLevel: hud.maxUnlockedLevel,
         onSelectLevel: (lvl) {
@@ -127,7 +130,9 @@ class _HomeOverlayState extends State<HomeOverlay>
     return ValueListenableBuilder<HudSnapshot>(
       valueListenable: widget.game.hudNotifier,
       builder: (context, hud, _) {
-        final palette = hud.palette;
+        // Home screen always keeps the fixed default visual theme; selected
+        // themes apply exclusively inside gameplay.
+        final palette = ArrowPalette.obsidianFlow;
         final bestValue = hud.mode == GameMode.blitz
             ? hud.bestBlitzScore
             : hud.highScore;
@@ -144,6 +149,12 @@ class _HomeOverlayState extends State<HomeOverlay>
           child: Stack(
             fit: StackFit.expand,
             children: [
+              // Opaque fixed default theme background so the preloaded Flame
+              // board never shows through the Home screen.
+              const Positioned.fill(
+                child: AnimatedThemeBackground(theme: ArrowTheme.obsidianFlow),
+              ),
+
               // Isolated 60/120fps live motion canvas.
               RepaintBoundary(
                 child: CustomPaint(
@@ -169,6 +180,7 @@ class _HomeOverlayState extends State<HomeOverlay>
                           children: [
                             _ThemeDots(
                               palette: palette,
+                              selectedId: hud.palette.id,
                               unlockedIds: hud.unlockedThemeIds,
                               onSelect: (id) {
                                 HapticFeedback.selectionClick();
@@ -321,15 +333,15 @@ class _HomeOverlayState extends State<HomeOverlay>
                                 const SizedBox(width: 12),
                                 _UtilityIconButton(
                                   palette: palette,
-                                  icon: palette.isDark
-                                      ? Icons.light_mode_rounded
-                                      : Icons.dark_mode_rounded,
+                                  icon: Icons.palette_outlined,
                                   tooltip: 'Theme',
                                   active: true,
-                                  onTap: () {
-                                    HapticFeedback.selectionClick();
-                                    widget.game.cycleTheme();
-                                  },
+                                  onTap: () => showThemePickerSheet(
+                                    context: context,
+                                    selectedThemeIdListenable:
+                                        widget.game.themeIdNotifier,
+                                    onSelectTheme: widget.game.selectTheme,
+                                  ),
                                 ),
                                 const SizedBox(width: 12),
                                 _UtilityIconButton(
@@ -695,11 +707,13 @@ class _UtilityIconButton extends StatelessWidget {
 
 class _ThemeDots extends StatelessWidget {
   final ArrowPalette palette;
+  final String selectedId;
   final List<String> unlockedIds;
   final ValueChanged<String> onSelect;
 
   const _ThemeDots({
     required this.palette,
+    required this.selectedId,
     required this.unlockedIds,
     required this.onSelect,
   });
@@ -717,7 +731,7 @@ class _ThemeDots extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: ArrowPalette.all.map((p) {
           final unlocked = unlockedIds.contains(p.id);
-          final selected = p.id == palette.id;
+          final selected = p.id == selectedId;
           return GestureDetector(
             onTap: unlocked ? () => onSelect(p.id) : null,
             child: Padding(

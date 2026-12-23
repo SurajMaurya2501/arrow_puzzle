@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../game/arrow_flow_game.dart';
 import '../game/logic/arrow_model.dart';
 import '../theme/palette.dart';
+import 'widgets/theme_picker_sheet.dart';
 
 /// Thin reactive HUD overlay rendered above the live Flame Canvas.
 class HudOverlay extends StatelessWidget {
@@ -372,11 +373,13 @@ class _BottomDock extends StatelessWidget {
           const SizedBox(width: 6),
           _DockButton(
             palette: palette,
-            icon: palette.isDark
-                ? Icons.light_mode_outlined
-                : Icons.dark_mode_outlined,
+            icon: Icons.palette_outlined,
             label: 'Theme',
-            onTap: game.cycleTheme,
+            onTap: () => showThemePickerSheet(
+              context: context,
+              selectedThemeIdListenable: game.themeIdNotifier,
+              onSelectTheme: game.selectTheme,
+            ),
           ),
           const SizedBox(width: 6),
           _DockButton(

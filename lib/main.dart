@@ -3,9 +3,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'game/arrow_flow_game.dart';
+import 'theme/palette.dart';
 import 'ui/home_overlay.dart';
 import 'ui/hud_overlay.dart';
 import 'ui/lose_overlay.dart';
+import 'ui/widgets/animated_theme_background.dart';
 import 'ui/win_overlay.dart';
 
 Future<void> main() async {
@@ -42,7 +44,8 @@ class _ArrowFlowAppState extends State<ArrowFlowApp> {
     return ValueListenableBuilder<HudSnapshot>(
       valueListenable: _game.hudNotifier,
       builder: (context, hud, _) {
-        final palette = hud.palette;
+        final palette =
+            hud.isOnHome ? ArrowPalette.obsidianFlow : hud.palette;
         final iconBrightness = palette.isDark
             ? Brightness.light
             : Brightness.dark;
@@ -71,18 +74,26 @@ class _ArrowFlowAppState extends State<ArrowFlowApp> {
             ),
             home: Scaffold(
               backgroundColor: palette.background,
-              body: GameWidget<ArrowFlowGame>(
-                game: _game,
-                overlayBuilderMap: {
-                  ArrowFlowGame.overlayHome: (context, game) =>
-                      HomeOverlay(game: game),
-                  ArrowFlowGame.overlayHud: (context, game) =>
-                      HudOverlay(game: game),
-                  ArrowFlowGame.overlayWin: (context, game) =>
-                      WinOverlay(game: game),
-                  ArrowFlowGame.overlayLose: (context, game) =>
-                      LoseOverlay(game: game),
-                },
+              body: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Positioned.fill(
+                    child: AnimatedThemeBackground(theme: hud.palette.theme),
+                  ),
+                  GameWidget<ArrowFlowGame>(
+                    game: _game,
+                    overlayBuilderMap: {
+                      ArrowFlowGame.overlayHome: (context, game) =>
+                          HomeOverlay(game: game),
+                      ArrowFlowGame.overlayHud: (context, game) =>
+                          HudOverlay(game: game),
+                      ArrowFlowGame.overlayWin: (context, game) =>
+                          WinOverlay(game: game),
+                      ArrowFlowGame.overlayLose: (context, game) =>
+                          LoseOverlay(game: game),
+                    },
+                  ),
+                ],
               ),
             ),
           ),

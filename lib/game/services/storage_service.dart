@@ -1,6 +1,6 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../theme/palette.dart';
+import '../../theme/app_theme.dart';
 
 /// Persists player progress, high scores, theme unlocks, and preferences.
 class StorageService {
@@ -25,15 +25,22 @@ class StorageService {
   int get bestBlitzScore => _prefs?.getInt(_kBestBlitzScore) ?? 0;
 
   List<String> get unlockedThemeIds {
+    final defaults = ArrowTheme.all.map((t) => t.id).toList();
     final stored = _prefs?.getStringList(_kUnlockedThemes);
     if (stored == null || stored.isEmpty) {
-      return [ArrowPalette.light.id, ArrowPalette.dark.id];
+      return defaults;
     }
-    return stored;
+    final merged = <String>{...defaults, ...stored};
+    return merged.toList();
   }
 
-  String get selectedThemeId =>
-      _prefs?.getString(_kSelectedTheme) ?? ArrowPalette.light.id;
+  String get selectedThemeId {
+    final stored = _prefs?.getString(_kSelectedTheme);
+    if (stored == null || stored.isEmpty) {
+      return ArrowTheme.obsidianFlow.id;
+    }
+    return ArrowTheme.byId(stored).id;
+  }
 
   bool get soundEnabled => _prefs?.getBool(_kSoundEnabled) ?? true;
   bool get hapticsEnabled => _prefs?.getBool(_kHapticsEnabled) ?? true;
@@ -42,10 +49,6 @@ class StorageService {
     await _prefs?.setInt(_kCurrentLevel, level);
     if (level > maxUnlockedLevel) {
       await _prefs?.setInt(_kMaxUnlockedLevel, level);
-    }
-    // Unlock the bonus Sage palette upon reaching Level 5.
-    if (level >= 5 && !unlockedThemeIds.contains(ArrowPalette.sage.id)) {
-      await unlockTheme(ArrowPalette.sage.id);
     }
   }
 

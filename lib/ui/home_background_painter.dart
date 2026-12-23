@@ -44,7 +44,6 @@ class HomeBackgroundPainter extends CustomPainter {
   final ValueListenable<double> boostNotifier;
   final ArrowPalette palette;
 
-  final Paint _dotPaint = Paint()..style = PaintingStyle.fill;
   final Paint _arrowPaint = Paint()
     ..style = PaintingStyle.stroke
     ..strokeCap = StrokeCap.round
@@ -52,7 +51,6 @@ class HomeBackgroundPainter extends CustomPainter {
   final Paint _trailPaint = Paint()
     ..style = PaintingStyle.stroke
     ..strokeCap = StrokeCap.round;
-  final Paint _glowPaint = Paint()..style = PaintingStyle.fill;
   final Path _headPath = Path();
 
   static final List<_FlowArrowSpec> _arrows = _buildSpecs();
@@ -136,58 +134,7 @@ class HomeBackgroundPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final t = timeNotifier.value;
     final boost = boostNotifier.value;
-    final bg = palette.background;
-    canvas.drawRect(Offset.zero & size, _glowPaint..color = bg);
-
-    _drawAmbientGlow(canvas, size, t, boost);
-    _drawBreathingDotGrid(canvas, size, t);
     _drawFlowArrows(canvas, size, t, boost);
-  }
-
-  void _drawAmbientGlow(Canvas canvas, Size size, double t, double boost) {
-    final centerX = size.width * 0.5 + math.sin(t * 0.28) * 18.0;
-    final centerY = size.height * 0.37 + math.cos(t * 0.21) * 14.0;
-    final radius = math.min(size.width, size.height) * 0.62;
-    final pulse = 0.5 + 0.5 * math.sin(t * 0.65);
-    final alphaBase = palette.isDark ? 0.09 : 0.065;
-    final glowAlpha = alphaBase + pulse * 0.04 + boost * 0.04;
-
-    final rect = Rect.fromCircle(
-      center: Offset(centerX, centerY),
-      radius: radius,
-    );
-    _glowPaint.shader = RadialGradient(
-      colors: [
-        palette.accent.withValues(alpha: glowAlpha),
-        palette.accent.withValues(alpha: glowAlpha * 0.32),
-        palette.accent.withValues(alpha: 0.0),
-      ],
-      stops: const [0.0, 0.46, 1.0],
-    ).createShader(rect);
-    canvas.drawCircle(Offset(centerX, centerY), radius, _glowPaint);
-    _glowPaint.shader = null;
-  }
-
-  void _drawBreathingDotGrid(Canvas canvas, Size size, double t) {
-    const spacing = 36.0;
-    final driftX = (t * 4.5) % spacing;
-    final driftY = (t * 2.2) % spacing;
-    final baseAlpha = palette.isDark ? 0.20 : 0.34;
-    final dotColor = palette.gridDot;
-
-    final cols = (size.width / spacing).ceil() + 2;
-    final rows = (size.height / spacing).ceil() + 2;
-
-    for (var r = -1; r < rows; r++) {
-      final y = r * spacing + driftY;
-      for (var c = -1; c < cols; c++) {
-        final x = c * spacing + driftX;
-        final wave = 0.5 + 0.5 * math.sin(t * 1.15 + r * 0.45 + c * 0.35);
-        final alpha = baseAlpha + wave * (palette.isDark ? 0.16 : 0.18);
-        _dotPaint.color = dotColor.withValues(alpha: alpha);
-        canvas.drawCircle(Offset(x, y), 1.2 + wave * 0.45, _dotPaint);
-      }
-    }
   }
 
   void _drawFlowArrows(Canvas canvas, Size size, double t, double boost) {

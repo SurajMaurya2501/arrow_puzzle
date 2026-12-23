@@ -40,6 +40,7 @@ class HudSnapshot {
   final bool soundEnabled;
   final bool hapticsEnabled;
   final bool isPlaying;
+  final bool isOnHome;
   final bool hasKeyLock;
   final bool hasPivots;
   final bool hasDeflectors;
@@ -70,6 +71,7 @@ class HudSnapshot {
     required this.soundEnabled,
     required this.hapticsEnabled,
     required this.isPlaying,
+    this.isOnHome = true,
     required this.hasKeyLock,
     required this.hasPivots,
     this.hasDeflectors = false,
@@ -267,7 +269,7 @@ class ArrowFlowGame extends FlameGame {
   final Map<String, DeflectorComponent> _deflectorComponents = {};
   late final _BoardSurfaceComponent _boardSurface;
 
-  ArrowPalette _palette = ArrowPalette.light;
+  ArrowPalette _palette = ArrowPalette.obsidianFlow;
   GameMode _mode = GameMode.zen;
   int _levelNumber = 1;
   int _lives = maxLives;
@@ -279,6 +281,7 @@ class ArrowFlowGame extends FlameGame {
   int _lastDisplayedSecond = 60;
   int _bonusTimePulse = 0;
   bool _isPlaying = false;
+  bool _isOnHome = true;
   bool _isTransitioning = false;
   bool _isDeadlocked = false;
   String? _gameOverReason;
@@ -297,6 +300,9 @@ class ArrowFlowGame extends FlameGame {
   /// Reactive snapshot consumed strictly by thin Flutter overlays.
   late final ValueNotifier<HudSnapshot> hudNotifier;
 
+  /// Reactive active theme ID consumed by the Theme Picker sheet.
+  late final ValueNotifier<String> themeIdNotifier;
+
   ArrowFlowGame({
     LevelGenerator? levelGenerator,
     FeedbackService? feedback,
@@ -304,6 +310,7 @@ class ArrowFlowGame extends FlameGame {
   }) : levelGenerator = levelGenerator ?? const LevelGenerator(),
        feedback = feedback ?? FeedbackService(),
        storage = storage ?? StorageService() {
+    themeIdNotifier = ValueNotifier<String>(_palette.id);
     hudNotifier = ValueNotifier<HudSnapshot>(_buildSnapshot());
   }
 
@@ -318,7 +325,7 @@ class ArrowFlowGame extends FlameGame {
   double get twinPulseAlpha => _twinPulseAlpha;
 
   @override
-  Color backgroundColor() => _palette.background;
+  Color backgroundColor() => const Color(0x00000000);
 
   @override
   Future<void> onLoad() async {
@@ -330,6 +337,7 @@ class ArrowFlowGame extends FlameGame {
     unawaited(feedback.initialize());
 
     _palette = ArrowPalette.byId(storage.selectedThemeId);
+    themeIdNotifier.value = _palette.id;
     _levelNumber = storage.currentLevel;
 
     _boardSurface = _BoardSurfaceComponent(this);
@@ -338,6 +346,7 @@ class ArrowFlowGame extends FlameGame {
     // Preload the player's current board behind the minimalist home overlay
     // so the app feels alive immediately on launch.
     _loadLevelInternal(_levelNumber, resetScore: true, markPlaying: false);
+    _isOnHome = true;
     overlays.add(overlayHome);
     _publishSnapshot();
   }
@@ -400,6 +409,7 @@ class ArrowFlowGame extends FlameGame {
     _score = 0;
     _blitzSecondsLeft = blitzInitialSeconds;
     _lastDisplayedSecond = blitzInitialSeconds.ceil();
+    _isOnHome = false;
 
     overlays.remove(overlayHome);
     overlays.remove(overlayWin);
@@ -411,6 +421,7 @@ class ArrowFlowGame extends FlameGame {
 
   void returnToHome() {
     _isPlaying = false;
+    _isOnHome = true;
     _isTransitioning = false;
     _activeHint = null;
     overlays.remove(overlayHud);
@@ -547,6 +558,7 @@ class ArrowFlowGame extends FlameGame {
 
   void selectTheme(String themeId) {
     _palette = ArrowPalette.byId(themeId);
+    themeIdNotifier.value = _palette.id;
     unawaited(storage.setSelectedTheme(_palette.id));
     for (final comp in _arrowComponents.values) {
       comp.updatePalette(_palette);
@@ -1006,6 +1018,7 @@ class ArrowFlowGame extends FlameGame {
       soundEnabled: feedback.soundEnabled,
       hapticsEnabled: feedback.hapticsEnabled,
       isPlaying: _isPlaying,
+      isOnHome: _isOnHome,
       hasKeyLock: level?.hasKeyLock ?? false,
       hasPivots: level?.hasPivots ?? false,
       hasDeflectors: level?.hasDeflectors ?? false,
