@@ -57,6 +57,9 @@ class HudSnapshot {
   final Map<int, int> levelStars;
   final int totalStars;
   final int perfectLevelsCount;
+  final bool hasSavedBoard;
+  final int savedArrowsLeft;
+  final GameMode? savedBoardMode;
 
   const HudSnapshot({
     required this.levelNumber,
@@ -95,6 +98,9 @@ class HudSnapshot {
     this.levelStars = const {},
     this.totalStars = 0,
     this.perfectLevelsCount = 0,
+    this.hasSavedBoard = false,
+    this.savedArrowsLeft = 0,
+    this.savedBoardMode,
   });
 
   int get arrowsCleared => math.max(0, totalArrows - remainingArrows);
@@ -299,6 +305,7 @@ class ArrowFlowGame extends FlameGame {
   Map<int, int> _cachedLevelStars = const {};
   int _cachedTotalStars = 0;
   int _cachedPerfectLevelsCount = 0;
+  SavedBoardState? _savedBoardState;
   double _blitzSecondsLeft = blitzInitialSeconds;
   int _lastDisplayedSecond = 60;
   int _bonusTimePulse = 0;
@@ -370,6 +377,7 @@ class ArrowFlowGame extends FlameGame {
     themeIdNotifier.value = _palette.id;
     _levelNumber = storage.currentLevel;
     _syncStarStatsFromStorage();
+    _savedBoardState = storage.loadSavedBoardStateFor(levelNumber: _levelNumber);
 
     _boardSurface = _BoardSurfaceComponent(this);
     add(_boardSurface);
@@ -435,14 +443,27 @@ class ArrowFlowGame extends FlameGame {
   // Public Actions Called by Thin Flutter Overlays
   // ---------------------------------------------------------------------------
 
-  void startGame({GameMode? selectedMode, int? levelOverride}) {
-    _mode = selectedMode ?? _mode;
+  void startGame({
+    GameMode? selectedMode,
+    int? levelOverride,
+    bool forceRestart = false,
+  }) {
+    final targetMode = selectedMode ?? _mode;
     final targetLevel = levelOverride ?? _levelNumber;
+
+    // Resume from mid-level snapshot when launching the current saved level
+    // without an explicit restart or level switch.
+    final saved = _savedBoardState;
+    final canResume = !forceRestart &&
+        levelOverride == null &&
+        saved != null &&
+        saved.levelNumber == targetLevel &&
+        saved.mode == targetMode &&
+        saved.isValid;
+
+    _mode = targetMode;
     _levelNumber = targetLevel;
     _isTransitioning = false;
-    _score = 0;
-    _blitzSecondsLeft = blitzInitialSeconds;
-    _lastDisplayedSecond = blitzInitialSeconds.ceil();
     _isOnHome = false;
 
     overlays.remove(overlayHome);
@@ -450,7 +471,23 @@ class ArrowFlowGame extends FlameGame {
     overlays.remove(overlayLose);
     overlays.add(overlayHud);
 
+    if (canResume) {
+      _restoreFromSavedState(saved);
+      return;
+    }
+
+    _clearSavedBoardState();
+    _score = 0;
+    _blitzSecondsLeft = blitzInitialSeconds;
+    _lastDisplayedSecond = blitzInitialSeconds.ceil();
     _loadLevelInternal(targetLevel, resetScore: true, markPlaying: true);
+  }
+
+  /// Called by [WidgetsBindingObserver] when the app enters background/inactive.
+  void saveActiveGameIfNeeded() {
+    if (_isPlaying && !_isTransitioning && _engine != null && !_engine!.isCleared && _lives > 0) {
+      _persistBoardState();
+    }
   }
 
   void setGuidePaused(bool paused) {
@@ -520,6 +557,7 @@ class ArrowFlowGame extends FlameGame {
 
   void restartLevel() {
     _isTransitioning = false;
+    _clearSavedBoardState();
     overlays.remove(overlayWin);
     overlays.remove(overlayLose);
     overlays.add(overlayHud);
@@ -534,6 +572,7 @@ class ArrowFlowGame extends FlameGame {
 
   void nextLevel() {
     _isTransitioning = false;
+    _clearSavedBoardState();
     _levelNumber += 1;
     unawaited(storage.setCurrentLevel(_levelNumber));
 
@@ -612,6 +651,7 @@ class ArrowFlowGame extends FlameGame {
     }
 
     unawaited(feedback.playUndo());
+    _persistBoardState();
     _publishSnapshot();
   }
 
@@ -879,6 +919,8 @@ class ArrowFlowGame extends FlameGame {
           _triggerLevelClear();
         } else if (_engine!.isDeadlocked()) {
           _triggerGameOver(reason: 'Board Deadlocked', isDeadlocked: true);
+        } else {
+          _persistBoardState();
         }
 
       case TapOutcomeKind.rotated:
@@ -893,6 +935,8 @@ class ArrowFlowGame extends FlameGame {
 
         if (_engine!.isDeadlocked()) {
           _triggerGameOver(reason: 'Board Deadlocked', isDeadlocked: true);
+        } else {
+          _persistBoardState();
         }
 
       case TapOutcomeKind.lockedBlocked:
@@ -937,6 +981,8 @@ class ArrowFlowGame extends FlameGame {
 
         if (_lives <= 0) {
           _triggerGameOver(reason: 'Out of hearts');
+        } else {
+          _persistBoardState();
         }
     }
   }
@@ -945,6 +991,7 @@ class ArrowFlowGame extends FlameGame {
     _isTransitioning = true;
     _isPlaying = false;
     _activeHint = null;
+    _clearSavedBoardState();
 
     // Award a crisp level bonus for remaining lives.
     _score += _lives * 25;
@@ -999,6 +1046,7 @@ class ArrowFlowGame extends FlameGame {
     _isDeadlocked = isDeadlocked;
     _gameOverReason = reason;
     _activeHint = null;
+    _clearSavedBoardState();
     _showBanner(reason);
 
     if (_mode == GameMode.blitz) {
@@ -1098,6 +1146,131 @@ class ArrowFlowGame extends FlameGame {
     );
   }
 
+  void _persistBoardState() {
+    final engine = _engine;
+    if (engine == null || engine.isCleared || _lives <= 0) return;
+
+    final snapshot = SavedBoardState(
+      levelNumber: _levelNumber,
+      mode: _mode,
+      rows: engine.rows,
+      cols: engine.cols,
+      levelTitle: _currentLevel?.title,
+      totalArrows: math.max(_totalArrows, engine.remainingCount),
+      arrows: engine.activeArrows.toList(growable: false),
+      deflectors: engine.deflectors.toList(growable: false),
+      heartsLeft: _lives,
+      mistakesMade: _mistakesMade,
+      hintsUsed: _hintsUsed,
+      flowCombo: _combo,
+      maxFlowCombo: _maxCombo,
+      score: _score,
+      blitzSecondsLeft: _mode == GameMode.blitz ? _blitzSecondsLeft : null,
+      undoHistory: engine.history,
+    );
+    _savedBoardState = snapshot;
+    unawaited(storage.saveBoardState(snapshot));
+  }
+
+  void _clearSavedBoardState() {
+    _savedBoardState = null;
+    unawaited(storage.clearSavedBoardState());
+  }
+
+  void _restoreFromSavedState(SavedBoardState saved) {
+    for (final comp in _arrowComponents.values) {
+      comp.removeFromParent();
+    }
+    _arrowComponents.clear();
+    for (final defl in _deflectorComponents.values) {
+      defl.removeFromParent();
+    }
+    _deflectorComponents.clear();
+    children.whereType<ParticleBurstComponent>().forEach((p) => p.removeFromParent());
+
+    try {
+      _engine = BoardEngine(
+        rows: saved.rows,
+        cols: saved.cols,
+        initialArrows: saved.arrows,
+        initialDeflectors: saved.deflectors,
+        initialHistory: saved.undoHistory,
+      );
+    } catch (_) {
+      // Safeguard against corrupted coordinates or overlaps in a stale snapshot.
+      _clearSavedBoardState();
+      _loadLevelInternal(saved.levelNumber, resetScore: true, markPlaying: true);
+      return;
+    }
+
+    _currentLevel = LevelData(
+      levelNumber: saved.levelNumber,
+      rows: saved.rows,
+      cols: saved.cols,
+      arrows: saved.arrows,
+      deflectors: saved.deflectors,
+      title: saved.levelTitle,
+    );
+
+    _levelNumber = saved.levelNumber;
+    _mode = saved.mode;
+    _totalArrows = math.max(saved.totalArrows, saved.arrows.length);
+    _lives = saved.heartsLeft.clamp(1, maxLives);
+    _mistakesMade = saved.mistakesMade;
+    _hintsUsed = saved.hintsUsed;
+    _combo = saved.flowCombo;
+    _maxCombo = saved.maxFlowCombo;
+    _score = saved.score;
+    _blitzSecondsLeft = saved.blitzSecondsLeft ?? blitzInitialSeconds;
+    _lastDisplayedSecond = _blitzSecondsLeft.ceil();
+    _earnedStars = 0;
+    _isNewBestStars = false;
+    feedback.resetCombo();
+    _activeHint = null;
+    _isDeadlocked = false;
+    _gameOverReason = null;
+    _pulsingTwinGroupId = null;
+    _twinPulseAlpha = 0;
+    _statusBanner = null;
+    _statusBannerTimer = 0;
+    _isPlaying = true;
+
+    _recomputeLayout();
+
+    for (final defl in saved.deflectors) {
+      final comp = DeflectorComponent(
+        entity: defl,
+        palette: _palette,
+        homePosition: cellCenter(defl.row, defl.col),
+        cellSize: _cellSize,
+      );
+      _deflectorComponents[defl.id] = comp;
+      add(comp);
+    }
+
+    final centerR = (saved.rows - 1) / 2.0;
+    final centerC = (saved.cols - 1) / 2.0;
+    for (final arrow in saved.arrows) {
+      final dist = math.sqrt(
+        math.pow(arrow.row - centerR, 2) + math.pow(arrow.col - centerC, 2),
+      );
+      final delay = (dist * 0.045).clamp(0.0, 0.28);
+
+      final comp = ArrowComponent(
+        entity: arrow,
+        palette: _palette,
+        homePosition: cellCenter(arrow.row, arrow.col),
+        cellSize: _cellSize,
+        onTapArrow: _handleArrowTap,
+        entranceDelay: delay,
+      );
+      _arrowComponents[arrow.id] = comp;
+      add(comp);
+    }
+
+    _publishSnapshot();
+  }
+
   void _syncStarStatsFromStorage() {
     _cachedLevelStars = Map.unmodifiable(storage.levelStars);
     _recomputeStarAggregates();
@@ -1158,6 +1331,11 @@ class ArrowFlowGame extends FlameGame {
       levelStars: _cachedLevelStars,
       totalStars: _cachedTotalStars,
       perfectLevelsCount: _cachedPerfectLevelsCount,
+      hasSavedBoard: _savedBoardState != null &&
+          _savedBoardState!.levelNumber == _levelNumber &&
+          _savedBoardState!.isValid,
+      savedArrowsLeft: _savedBoardState?.remainingArrows ?? 0,
+      savedBoardMode: _savedBoardState?.mode,
     );
   }
 }

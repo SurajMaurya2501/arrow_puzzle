@@ -30,13 +30,29 @@ class ArrowFlowApp extends StatefulWidget {
   State<ArrowFlowApp> createState() => _ArrowFlowAppState();
 }
 
-class _ArrowFlowAppState extends State<ArrowFlowApp> {
+class _ArrowFlowAppState extends State<ArrowFlowApp>
+    with WidgetsBindingObserver {
   late final ArrowFlowGame _game;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _game = ArrowFlowGame();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      _game.saveActiveGameIfNeeded();
+    }
   }
 
   @override

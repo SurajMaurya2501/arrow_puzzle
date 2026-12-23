@@ -105,7 +105,11 @@ class _HomeOverlayState extends State<HomeOverlay>
     }
   }
 
-  Future<void> _launchGame({GameMode? mode, int? levelOverride}) async {
+  Future<void> _launchGame({
+    GameMode? mode,
+    int? levelOverride,
+    bool forceRestart = false,
+  }) async {
     if (_isExiting || _isGuideOpen) return;
 
     if (!widget.game.storage.hasSeenGuide) {
@@ -138,6 +142,7 @@ class _HomeOverlayState extends State<HomeOverlay>
     widget.game.startGame(
       selectedMode: mode,
       levelOverride: levelOverride,
+      forceRestart: forceRestart,
     );
   }
 
@@ -156,7 +161,7 @@ class _HomeOverlayState extends State<HomeOverlay>
         perfectLevelsCount: hud.perfectLevelsCount,
         onSelectLevel: (lvl) {
           Navigator.of(ctx).pop();
-          _launchGame(mode: hud.mode, levelOverride: lvl);
+          _launchGame(mode: hud.mode, levelOverride: lvl, forceRestart: true);
         },
       ),
     );
@@ -310,21 +315,35 @@ class _HomeOverlayState extends State<HomeOverlay>
                       _StaggeredSlot(
                         animation: _staggerFade(0.32, 0.82),
                         offsetY: 26,
-                        child: _PrimaryActionButton(
-                          palette: palette,
-                          pulseAnimation: _pulseController,
-                          pressed: _ctaPressed,
-                          label: hud.mode == GameMode.blitz
-                              ? 'Start Blitz · 60s'
-                              : (hud.levelNumber > 1
-                                  ? 'Continue · Level ${hud.levelNumber}'
-                                  : 'Start'),
-                          onPressChanged: (down) {
-                            if (_ctaPressed != down) {
-                              setState(() => _ctaPressed = down);
-                            }
+                        child: Builder(
+                          builder: (context) {
+                            final canResume = hud.hasSavedBoard &&
+                                hud.savedBoardMode == hud.mode;
+                            final ctaLabel = canResume
+                                ? 'Resume · Level ${hud.levelNumber}'
+                                : (hud.mode == GameMode.blitz
+                                    ? 'Start Blitz · 60s'
+                                    : (hud.levelNumber > 1
+                                        ? 'Continue · Level ${hud.levelNumber}'
+                                        : 'Start'));
+                            final ctaSubtitle = canResume
+                                ? '${hud.savedArrowsLeft} arrow${hud.savedArrowsLeft == 1 ? '' : 's'} left'
+                                : null;
+
+                            return _PrimaryActionButton(
+                              palette: palette,
+                              pulseAnimation: _pulseController,
+                              pressed: _ctaPressed,
+                              label: ctaLabel,
+                              subtitle: ctaSubtitle,
+                              onPressChanged: (down) {
+                                if (_ctaPressed != down) {
+                                  setState(() => _ctaPressed = down);
+                                }
+                              },
+                              onTap: () => _launchGame(mode: hud.mode),
+                            );
                           },
-                          onTap: () => _launchGame(mode: hud.mode),
                         ),
                       ),
 
@@ -559,6 +578,7 @@ class _PrimaryActionButton extends StatelessWidget {
   final Animation<double> pulseAnimation;
   final bool pressed;
   final String label;
+  final String? subtitle;
   final ValueChanged<bool> onPressChanged;
   final VoidCallback onTap;
 
@@ -567,6 +587,7 @@ class _PrimaryActionButton extends StatelessWidget {
     required this.pulseAnimation,
     required this.pressed,
     required this.label,
+    this.subtitle,
     required this.onPressChanged,
     required this.onTap,
   });
@@ -624,14 +645,34 @@ class _PrimaryActionButton extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  label,
-                  style: TextStyle(
-                    color: palette.background,
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.2,
-                  ),
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Text(
+                      label,
+                      style: TextStyle(
+                        color: palette.background,
+                        fontSize: subtitle != null ? 16.5 : 18,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.2,
+                        height: 1.1,
+                      ),
+                    ),
+                    if (subtitle != null) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle!,
+                        style: TextStyle(
+                          color: palette.background.withValues(alpha: 0.72),
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w500,
+                          letterSpacing: 0.2,
+                          height: 1.1,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
                 const SizedBox(width: 10),
                 Icon(

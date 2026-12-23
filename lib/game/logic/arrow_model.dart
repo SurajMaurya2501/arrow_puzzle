@@ -148,6 +148,31 @@ class DeflectorEntity {
 
   GridCell get cell => GridCell(row, col);
 
+  /// Serializes this deflector to a JSON-compatible map.
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'row': row,
+        'col': col,
+        'orientation': orientation.name,
+      };
+
+  /// Parses a [DeflectorEntity] from a JSON map.
+  factory DeflectorEntity.fromJson(Map<String, dynamic> json) {
+    final orientationName = json['orientation'] as String?;
+    final orientation = DeflectorOrientation.values.firstWhere(
+      (o) => o.name == orientationName,
+      orElse: () => throw FormatException(
+        'Invalid deflector orientation: $orientationName',
+      ),
+    );
+    return DeflectorEntity(
+      id: json['id'] as String,
+      row: json['row'] as int,
+      col: json['col'] as int,
+      orientation: orientation,
+    );
+  }
+
   @override
   String toString() =>
       'DeflectorEntity($id @ ($row,$col) ${orientation == DeflectorOrientation.slash ? "/" : "\\"})';
@@ -239,6 +264,42 @@ class ArrowEntity {
       lockId: lockId ?? this.lockId,
       isUnlocked: isUnlocked ?? this.isUnlocked,
       twinGroupId: clearTwinGroupId ? null : (twinGroupId ?? this.twinGroupId),
+    );
+  }
+
+  /// Serializes this arrow to a JSON-compatible map.
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'row': row,
+        'col': col,
+        'direction': direction.name,
+        'type': type.name,
+        if (lockId != null) 'lockId': lockId,
+        'isUnlocked': isUnlocked,
+        if (twinGroupId != null) 'twinGroupId': twinGroupId,
+      };
+
+  /// Parses an [ArrowEntity] from a JSON map.
+  factory ArrowEntity.fromJson(Map<String, dynamic> json) {
+    final dirName = json['direction'] as String?;
+    final direction = Direction.values.firstWhere(
+      (d) => d.name == dirName,
+      orElse: () => throw FormatException('Invalid direction: $dirName'),
+    );
+    final typeName = json['type'] as String?;
+    final type = ArrowType.values.firstWhere(
+      (t) => t.name == typeName,
+      orElse: () => throw FormatException('Invalid arrow type: $typeName'),
+    );
+    return ArrowEntity(
+      id: json['id'] as String,
+      row: json['row'] as int,
+      col: json['col'] as int,
+      direction: direction,
+      type: type,
+      lockId: json['lockId'] as int?,
+      isUnlocked: (json['isUnlocked'] as bool?) ?? false,
+      twinGroupId: json['twinGroupId'] as String?,
     );
   }
 
@@ -364,6 +425,40 @@ class MoveRecord {
 
   bool get isClear => removedArrows.isNotEmpty;
   bool get isRotation => rotatedBefore != null && rotatedAfter != null;
+
+  /// Serializes this move record for optional undo restoration.
+  Map<String, dynamic> toJson() => {
+        'removedArrows': removedArrows.map((a) => a.toJson()).toList(),
+        'unlockedArrowIds': unlockedArrowIds,
+        if (rotatedBefore != null) 'rotatedBefore': rotatedBefore!.toJson(),
+        if (rotatedAfter != null) 'rotatedAfter': rotatedAfter!.toJson(),
+      };
+
+  /// Parses a [MoveRecord] from a JSON map.
+  factory MoveRecord.fromJson(Map<String, dynamic> json) {
+    final rawRemoved = json['removedArrows'];
+    final removedArrows = rawRemoved is List
+        ? rawRemoved
+            .map((e) => ArrowEntity.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList()
+        : <ArrowEntity>[];
+    final rawUnlocked = json['unlockedArrowIds'];
+    final unlockedArrowIds = rawUnlocked is List
+        ? rawUnlocked.map((e) => e as String).toList()
+        : <String>[];
+    final rawBefore = json['rotatedBefore'];
+    final rawAfter = json['rotatedAfter'];
+    return MoveRecord(
+      removedArrows: removedArrows,
+      unlockedArrowIds: unlockedArrowIds,
+      rotatedBefore: rawBefore is Map
+          ? ArrowEntity.fromJson(Map<String, dynamic>.from(rawBefore))
+          : null,
+      rotatedAfter: rawAfter is Map
+          ? ArrowEntity.fromJson(Map<String, dynamic>.from(rawAfter))
+          : null,
+    );
+  }
 }
 
 /// Suggested move produced by [BoardEngine.findBestHint].

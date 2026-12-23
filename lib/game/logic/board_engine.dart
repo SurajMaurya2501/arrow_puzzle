@@ -18,6 +18,7 @@ class BoardEngine {
     int? cols,
     required Iterable<ArrowEntity> initialArrows,
     Iterable<DeflectorEntity> initialDeflectors = const [],
+    Iterable<MoveRecord> initialHistory = const [],
   })  : rows = rows ?? gridSize ?? 4,
         cols = cols ?? gridSize ?? 4 {
     assert(this.rows > 0 && this.cols > 0, 'grid dimensions must be positive');
@@ -62,6 +63,8 @@ class BoardEngine {
       _arrows[arrow.id] = arrow;
       _grid[arrow.row][arrow.col] = arrow.id;
     }
+
+    _history.addAll(initialHistory);
   }
 
   /// Backwards-compatible convenience getter for square boards.
@@ -98,6 +101,9 @@ class BoardEngine {
   bool get canUndo => _history.isNotEmpty;
 
   int get moveHistoryLength => _history.length;
+
+  /// Read-only snapshot of undo history for mid-level persistence.
+  List<MoveRecord> get history => List.unmodifiable(_history);
 
   bool isCellPlayable(int row, int col) => _inBounds(row, col);
 
