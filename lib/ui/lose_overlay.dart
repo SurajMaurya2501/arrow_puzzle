@@ -15,7 +15,19 @@ class LoseOverlay extends StatelessWidget {
       valueListenable: game.hudNotifier,
       builder: (context, hud, _) {
         final palette = hud.palette;
-        final isTimeout = hud.lives > 0 && hud.blitzSecondsLeft <= 0;
+        final isDeadlocked = hud.isDeadlocked;
+        final isTimeout = !isDeadlocked && hud.lives > 0 && hud.blitzSecondsLeft <= 0;
+
+        final icon = isDeadlocked
+            ? Icons.lock_clock_outlined
+            : (isTimeout ? Icons.timer_off_outlined : Icons.heart_broken_outlined);
+        final title = isDeadlocked
+            ? 'Board Deadlocked'
+            : (isTimeout ? "Time's Up" : 'Out of Hearts');
+        final subtitle = isDeadlocked
+            ? 'Arrows Cleared: ${hud.arrowsCleared} / ${hud.totalArrows}'
+            : '${hud.remainingArrows} arrow${hud.remainingArrows == 1 ? '' : 's'} left on Level ${hud.levelNumber}';
+        final buttonLabel = isDeadlocked ? 'Retry Level' : 'Try Again';
 
         return ColoredBox(
           color: palette.background.withValues(alpha: 0.62),
@@ -48,16 +60,14 @@ class LoseOverlay extends StatelessWidget {
                         shape: BoxShape.circle,
                       ),
                       child: Icon(
-                        isTimeout
-                            ? Icons.timer_off_outlined
-                            : Icons.heart_broken_outlined,
+                        icon,
                         size: 26,
                         color: palette.error,
                       ),
                     ),
                     const SizedBox(height: 14),
                     Text(
-                      isTimeout ? "Time's Up" : 'Out of Hearts',
+                      title,
                       style: TextStyle(
                         color: palette.ink,
                         fontSize: 23,
@@ -67,7 +77,7 @@ class LoseOverlay extends StatelessWidget {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      '${hud.remainingArrows} arrow${hud.remainingArrows == 1 ? '' : 's'} left on Level ${hud.levelNumber}',
+                      subtitle,
                       style: TextStyle(
                         color: palette.inkMuted,
                         fontSize: 14,
@@ -109,14 +119,14 @@ class LoseOverlay extends StatelessWidget {
                             borderRadius: BorderRadius.circular(16),
                           ),
                         ),
-                        child: const Row(
+                        child: Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            Icon(Icons.refresh_rounded, size: 19),
-                            SizedBox(width: 8),
+                            const Icon(Icons.refresh_rounded, size: 19),
+                            const SizedBox(width: 8),
                             Text(
-                              'Try Again',
-                              style: TextStyle(
+                              buttonLabel,
+                              style: const TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.w600,
                               ),

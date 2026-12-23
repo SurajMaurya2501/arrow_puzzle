@@ -31,6 +31,9 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
   double _trailAlpha = 0;
   double _unlockPulse = 0;
   Color _flashTint = const Color(0x00000000);
+  // Active escape path points in world space for bent mirror trails.
+  final List<Offset> _escapePathHistory = [];
+  static const int _maxTrailPoints = 18;
 
   final Paint _strokePaint = Paint()
     ..style = PaintingStyle.stroke
@@ -40,10 +43,11 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
   final Paint _glowPaint = Paint()..style = PaintingStyle.stroke;
   final Path _arrowPath = Path();
   final Path _pivotHeadPath = Path();
+  final Path _trailPath = Path();
 
-  static const _effectKeyShake = 'arrow_shake';
-  static const _effectKeyFlash = 'arrow_flash';
-  static const _effectKeyPulse = 'arrow_pulse';
+  Effect? _shakeEffect;
+  Effect? _flashEffect;
+  Effect? _pulseEffect;
 
   ArrowComponent({
     required this.entity,
@@ -105,8 +109,7 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
 
     if (animateUnlock && wasLocked && !updated.isLocked) {
       _unlockPulse = 1.0;
-      _clearEffectByKey(_effectKeyPulse);
-      add(
+      _replacePulseEffect(
         ScaleEffect.to(
           Vector2.all(1.18),
           EffectController(
@@ -114,7 +117,6 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
             reverseDuration: 0.18,
             curve: Curves.easeOutCubic,
           ),
-          key: ComponentKey.named(_effectKeyPulse),
         ),
       );
     }
@@ -129,8 +131,7 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
       _targetAngle += math.pi / 2;
     }
 
-    _clearEffectByKey(_effectKeyPulse);
-    add(
+    _replacePulseEffect(
       ScaleEffect.to(
         Vector2.all(1.12),
         EffectController(
@@ -138,7 +139,6 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
           reverseDuration: 0.12,
           curve: Curves.easeOutCubic,
         ),
-        key: ComponentKey.named(_effectKeyPulse),
       ),
     );
   }
@@ -154,10 +154,31 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
     required Vector2 exitPosition,
     required void Function() onComplete,
   }) {
+    playEscapeAlongPath(
+      waypoints: [exitPosition],
+      segmentDirections: [entity.direction],
+      hitDeflectorIds: const [],
+      onHitDeflector: null,
+      onComplete: onComplete,
+    );
+  }
+
+  /// Launches the arrow smoothly along a segmented polyline path bending at
+  /// deflector mirrors, firing [onHitDeflector] as each mirror is reached.
+  void playEscapeAlongPath({
+    required List<Vector2> waypoints,
+    required List<Direction> segmentDirections,
+    required List<String> hitDeflectorIds,
+    void Function(String deflectorId)? onHitDeflector,
+    required void Function() onComplete,
+  }) {
     isEscaping = true;
     isHinted = false;
     priority = 20;
     _trailAlpha = 1.0;
+    _escapePathHistory
+      ..clear()
+      ..add(Offset(homePosition.x, homePosition.y));
 
     // Remove pending entrance/shake effects for crisp liftoff.
     children.whereType<MoveEffect>().forEach((e) => e.removeFromParent());
@@ -165,29 +186,80 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
     scale.setValues(1.0, 1.0);
     position.setFrom(homePosition);
 
-    add(
-      SequenceEffect([
-        ScaleEffect.to(
-          Vector2.all(1.08),
-          EffectController(duration: 0.05, curve: Curves.easeOut),
-        ),
+    final effects = <Effect>[
+      ScaleEffect.to(
+        Vector2.all(1.08),
+        EffectController(duration: 0.045, curve: Curves.easeOut),
+      ),
+    ];
+
+    var prev = homePosition.clone();
+    final isBounced = waypoints.length > 1;
+
+    // Compute proportional durations so speed feels fluid and brisk.
+    final distances = <double>[];
+    var totalDist = 0.0;
+    for (final wp in waypoints) {
+      final d = prev.distanceTo(wp);
+      distances.add(d);
+      totalDist += d;
+      prev = wp;
+    }
+    final totalDuration = isBounced
+        ? (0.28 + (waypoints.length - 1) * 0.08).clamp(0.32, 0.56)
+        : 0.30;
+
+    for (var i = 0; i < waypoints.length; i++) {
+      final wp = waypoints[i];
+      final segFrac = totalDist > 0.001 ? distances[i] / totalDist : 1.0 / waypoints.length;
+      final segDur = math.max(0.055, totalDuration * segFrac);
+      final isFirst = i == 0;
+      final isLast = i == waypoints.length - 1;
+      final curve = !isBounced
+          ? Curves.easeInCubic
+          : (isFirst
+              ? Curves.easeInQuad
+              : (isLast ? Curves.easeInQuad : Curves.linear));
+
+      final nextDir = (i + 1 < segmentDirections.length) ? segmentDirections[i + 1] : null;
+      final deflId = (i < hitDeflectorIds.length) ? hitDeflectorIds[i] : null;
+
+      effects.add(
         MoveEffect.to(
-          exitPosition,
-          EffectController(
-            duration: 0.30,
-            curve: Curves.easeInCubic,
-          ),
-          onComplete: onComplete,
+          wp.clone(),
+          EffectController(duration: segDur, curve: curve),
+          onComplete: () {
+            if (deflId != null && onHitDeflector != null) {
+              onHitDeflector(deflId);
+            }
+            if (nextDir != null) {
+              _targetAngle = nextDir.angleRadians;
+              _visualAngle = _shortestSnapAngle(_visualAngle, nextDir.angleRadians);
+            }
+            if (isLast) {
+              onComplete();
+            }
+          },
         ),
-      ]),
-    );
+      );
+    }
+
+    add(SequenceEffect(effects));
+  }
+
+  double _shortestSnapAngle(double from, double to) {
+    // Keep visual angle close to target so interpolation snaps cleanly around mirror corners.
+    var diff = (to - from) % (math.pi * 2);
+    if (diff > math.pi) diff -= math.pi * 2;
+    if (diff < -math.pi) diff += math.pi * 2;
+    return from + diff * 0.35;
   }
 
   /// Plays a crisp directional shake + coral-red [ColorEffect] flash.
   void playBlockedAnimation() {
     if (isEscaping) return;
-    _clearEffectByKey(_effectKeyShake);
-    _clearEffectByKey(_effectKeyFlash);
+    _shakeEffect?.removeFromParent();
+    _flashEffect?.removeFromParent();
     position.setFrom(homePosition);
 
     final dx = entity.direction.dCol.toDouble();
@@ -198,59 +270,55 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
     final perpX = dy;
     final perpY = -dx;
 
-    add(
-      SequenceEffect(
-        [
-          MoveEffect.by(
-            Vector2(dx * bump, dy * bump),
-            EffectController(duration: 0.045, curve: Curves.easeOut),
-          ),
-          MoveEffect.to(
-            Vector2(
-              homePosition.x + perpX * shake,
-              homePosition.y + perpY * shake,
-            ),
-            EffectController(duration: 0.045),
-          ),
-          MoveEffect.to(
-            Vector2(
-              homePosition.x - perpX * shake,
-              homePosition.y - perpY * shake,
-            ),
-            EffectController(duration: 0.05),
-          ),
-          MoveEffect.to(
-            Vector2(
-              homePosition.x + perpX * shake * 0.55,
-              homePosition.y + perpY * shake * 0.55,
-            ),
-            EffectController(duration: 0.045),
-          ),
-          MoveEffect.to(
-            homePosition.clone(),
-            EffectController(duration: 0.055, curve: Curves.easeOut),
-          ),
-        ],
-        key: ComponentKey.named(_effectKeyShake),
+    final shakeSequence = SequenceEffect([
+      MoveEffect.by(
+        Vector2(dx * bump, dy * bump),
+        EffectController(duration: 0.045, curve: Curves.easeOut),
       ),
-    );
+      MoveEffect.to(
+        Vector2(
+          homePosition.x + perpX * shake,
+          homePosition.y + perpY * shake,
+        ),
+        EffectController(duration: 0.045),
+      ),
+      MoveEffect.to(
+        Vector2(
+          homePosition.x - perpX * shake,
+          homePosition.y - perpY * shake,
+        ),
+        EffectController(duration: 0.05),
+      ),
+      MoveEffect.to(
+        Vector2(
+          homePosition.x + perpX * shake * 0.55,
+          homePosition.y + perpY * shake * 0.55,
+        ),
+        EffectController(duration: 0.045),
+      ),
+      MoveEffect.to(
+        homePosition.clone(),
+        EffectController(duration: 0.055, curve: Curves.easeOut),
+      ),
+    ]);
+    _shakeEffect = shakeSequence;
+    add(shakeSequence);
 
     // Use Flame's ColorEffect to flash coral-red smoothly via tint().
     _flashTint = const Color(0x00000000);
-    add(
-      ColorEffect(
-        palette.error,
-        EffectController(
-          duration: 0.09,
-          reverseDuration: 0.18,
-          curve: Curves.easeOut,
-        ),
-        opacityFrom: 0.0,
-        opacityTo: 0.92,
-        onComplete: () => _flashTint = const Color(0x00000000),
-        key: ComponentKey.named(_effectKeyFlash),
+    final flash = ColorEffect(
+      palette.error,
+      EffectController(
+        duration: 0.09,
+        reverseDuration: 0.18,
+        curve: Curves.easeOut,
       ),
+      opacityFrom: 0.0,
+      opacityTo: 0.92,
+      onComplete: () => _flashTint = const Color(0x00000000),
     );
+    _flashEffect = flash;
+    add(flash);
   }
 
   @override
@@ -262,8 +330,7 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
   /// Gentle empathy pulse (used on blockers and matching keys when locked).
   void playSubtlePulse({bool emphasizeKey = false}) {
     if (isEscaping) return;
-    _clearEffectByKey(_effectKeyPulse);
-    add(
+    _replacePulseEffect(
       ScaleEffect.to(
         Vector2.all(emphasizeKey ? 1.24 : 1.11),
         EffectController(
@@ -271,7 +338,6 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
           reverseDuration: emphasizeKey ? 0.18 : 0.10,
           curve: Curves.easeOutCubic,
         ),
-        key: ComponentKey.named(_effectKeyPulse),
       ),
     );
     if (emphasizeKey) {
@@ -316,8 +382,18 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
       _unlockPulse = math.max(0.0, _unlockPulse - dt * 2.1);
     }
 
-    if (isEscaping && _trailAlpha > 0) {
-      _trailAlpha = math.max(0.0, _trailAlpha - dt * 2.2);
+    if (isEscaping) {
+      if (_trailAlpha > 0) {
+        _trailAlpha = math.max(0.0, _trailAlpha - dt * 1.9);
+      }
+      final current = Offset(position.x, position.y);
+      if (_escapePathHistory.isEmpty ||
+          (current - _escapePathHistory.last).distance > cellSize * 0.08) {
+        _escapePathHistory.add(current);
+        if (_escapePathHistory.length > _maxTrailPoints) {
+          _escapePathHistory.removeAt(0);
+        }
+      }
     }
   }
 
@@ -351,35 +427,49 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
       canvas.drawCircle(center, cellSize * (0.30 + progress * 0.28), _glowPaint);
     }
 
+    // Subtle twin outer ring tint (soft violet/magenta) so linked pairs stand out instantly.
+    if (entity.isTwin && !isEscaping) {
+      final twinColor = _flashTint.a > 0.05
+          ? Color.lerp(palette.twin, _flashTint.withValues(alpha: 1.0), _flashTint.a.clamp(0.0, 1.0))!
+          : palette.twin;
+      _glowPaint
+        ..color = twinColor.withValues(alpha: 0.42)
+        ..strokeWidth = (cellSize * 0.036).clamp(1.6, 2.6);
+      canvas.drawCircle(center, cellSize * 0.39, _glowPaint);
+    }
+
     // Resolve base arrow ink color + any active ColorEffect flash tint.
     final baseColor = _baseColor();
     final effectiveColor = _flashTint.a > 0.01
         ? Color.lerp(baseColor, _flashTint.withValues(alpha: 1.0), _flashTint.a.clamp(0.0, 1.0))!
         : baseColor;
 
+    // Render bent polyline trail behind escaping arrows (especially visible around mirrors).
+    if (isEscaping && _trailAlpha > 0 && _escapePathHistory.length >= 2) {
+      _trailPath.reset();
+      final localOrigin = Offset(position.x - half, position.y - half);
+      final firstPt = _escapePathHistory.first - localOrigin;
+      _trailPath.moveTo(firstPt.dx, firstPt.dy);
+      for (var i = 1; i < _escapePathHistory.length; i++) {
+        final pt = _escapePathHistory[i] - localOrigin;
+        _trailPath.lineTo(pt.dx, pt.dy);
+      }
+      _trailPath.lineTo(half, half);
+
+      _strokePaint
+        ..color = effectiveColor.withValues(alpha: 0.28 * _trailAlpha)
+        ..strokeWidth = (cellSize * 0.072).clamp(2.2, 5.2);
+      canvas.drawPath(_trailPath, _strokePaint);
+
+      _strokePaint
+        ..color = effectiveColor.withValues(alpha: 0.14 * _trailAlpha)
+        ..strokeWidth = (cellSize * 0.14).clamp(4.0, 9.0);
+      canvas.drawPath(_trailPath, _strokePaint);
+    }
+
     canvas.save();
     canvas.translate(half, half);
     canvas.rotate(_visualAngle);
-
-    if (isEscaping && _trailAlpha > 0) {
-      final trailLen = cellSize * 0.85;
-      _strokePaint
-        ..color = effectiveColor.withValues(alpha: 0.26 * _trailAlpha)
-        ..strokeWidth = cellSize * 0.075;
-      canvas.drawLine(
-        Offset(-cellSize * 0.28 - trailLen, 0),
-        Offset(-cellSize * 0.26, 0),
-        _strokePaint,
-      );
-      _strokePaint
-        ..color = effectiveColor.withValues(alpha: 0.14 * _trailAlpha)
-        ..strokeWidth = cellSize * 0.04;
-      canvas.drawLine(
-        Offset(-cellSize * 0.48 - trailLen * 1.15, 0),
-        Offset(-cellSize * 0.45, 0),
-        _strokePaint,
-      );
-    }
 
     final shaftStart = -cellSize * 0.29;
     final shaftEnd = cellSize * 0.27;
@@ -537,11 +627,9 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
     return diff;
   }
 
-  void _clearEffectByKey(String name) {
-    final key = ComponentKey.named(name);
-    final existing = children.where((c) => c.key == key).toList();
-    for (final c in existing) {
-      c.removeFromParent();
-    }
+  void _replacePulseEffect(Effect effect) {
+    _pulseEffect?.removeFromParent();
+    _pulseEffect = effect;
+    add(effect);
   }
 }

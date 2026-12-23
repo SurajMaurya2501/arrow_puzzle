@@ -5,8 +5,14 @@ import 'board_engine.dart';
 
 /// Deterministic reverse-placement level generator for ArrowFlow.
 ///
-/// Includes 7 handcrafted intro levels ramping up quickly through Key & Lock
-/// (Level 5) and Pivot (Level 7) twists, with every level verified solvable.
+/// Progression:
+/// - Levels 1–4: Crisp intro boards (standard blocking chains)
+/// - Level 5: Key & Lock + first Deflector Mirror intro
+/// - Level 6: Deflector Mirrors (`/` and `\`) + Key & Lock
+/// - Level 7: Pivot Arrows intro
+/// - Level 8–9: Linked / Twin Arrows intro alongside Deflectors
+/// - Level 10+: Taller vertical boards combining Deflector Mirrors,
+///   Twin Arrows, Key/Lock, and Pivots.
 class LevelGenerator {
   const LevelGenerator();
 
@@ -37,10 +43,20 @@ class LevelGenerator {
   int gridSizeForLevel(int levelNumber) {
     if (levelNumber <= 2) return 4;
     if (levelNumber <= 4) return 5;
-    if (levelNumber <= 9) return 6;
-    if (levelNumber <= 15) return 7;
-    if (levelNumber <= 23) return 8;
-    return 9;
+    if (levelNumber <= 8) return 6;
+    if (levelNumber <= 14) return 8;
+    if (levelNumber <= 22) return 9;
+    return 10;
+  }
+
+  (int rows, int cols) dimensionsForLevel(int levelNumber) {
+    if (levelNumber <= 2) return (4, 4);
+    if (levelNumber <= 4) return (5, 5);
+    if (levelNumber <= 8) return (6, 6);
+    if (levelNumber == 9) return (7, 6);
+    if (levelNumber <= 14) return (8, 7);
+    if (levelNumber <= 22) return (9, 7);
+    return (10, 8);
   }
 
   // ---------------------------------------------------------------------------
@@ -145,7 +161,15 @@ class LevelGenerator {
   }
 
   LevelData _handcraftedLevel5() {
-    // 6x6, 18 arrows, introduces 1 Key & 1 Locked pair behind blockers.
+    // 6x6, 18 arrows, introduces 1 Key & 1 Locked pair + first Deflector Mirror.
+    const deflectors = [
+      DeflectorEntity(
+        id: 'm5_0',
+        row: 0,
+        col: 4,
+        orientation: DeflectorOrientation.slash,
+      ),
+    ];
     const arrows = [
       // Core cascade sealed behind Locked arrow
       ArrowEntity(id: 'e0', row: 2, col: 2, direction: Direction.down),
@@ -170,7 +194,7 @@ class LevelGenerator {
         lockId: 0,
       ),
       ArrowEntity(id: 'e6', row: 1, col: 0, direction: Direction.up),
-      // Supporting interlocking lanes
+      // Supporting interlocking lanes (e10 bounces right -> up off `/` at (0,4))
       ArrowEntity(id: 'e7', row: 0, col: 3, direction: Direction.up),
       ArrowEntity(id: 'e8', row: 1, col: 3, direction: Direction.up),
       ArrowEntity(id: 'e9', row: 2, col: 3, direction: Direction.up),
@@ -187,13 +211,28 @@ class LevelGenerator {
       levelNumber: 5,
       gridSize: 6,
       arrows: arrows,
+      deflectors: deflectors,
       isHandcrafted: true,
-      title: 'Key & Lock',
+      title: 'Key & Mirror',
     );
   }
 
   LevelData _handcraftedLevel6() {
-    // 6x6, 22 arrows, denser layout with 2 blocking chains + 1 Key/Lock pair.
+    // 6x6, 22 arrows, 2 Deflector Mirrors (`/` and `\`) + 1 Key/Lock pair.
+    const deflectors = [
+      DeflectorEntity(
+        id: 'm6_0',
+        row: 0,
+        col: 3,
+        orientation: DeflectorOrientation.backslash,
+      ),
+      DeflectorEntity(
+        id: 'm6_1',
+        row: 4,
+        col: 4,
+        orientation: DeflectorOrientation.slash,
+      ),
+    ];
     const arrows = [
       // Vertical chain blocked by Locked gate
       ArrowEntity(id: 'f0', row: 1, col: 3, direction: Direction.down),
@@ -240,6 +279,7 @@ class LevelGenerator {
       levelNumber: 6,
       gridSize: 6,
       arrows: arrows,
+      deflectors: deflectors,
       isHandcrafted: true,
       title: 'Double Seal',
     );
@@ -259,21 +299,21 @@ class LevelGenerator {
         id: 'g5',
         row: 1,
         col: 2,
-        direction: Direction.right, // rotate 270° (or 3 taps) -> up
+        direction: Direction.right,
         type: ArrowType.pivot,
       ),
       ArrowEntity(
         id: 'g6',
         row: 2,
         col: 3,
-        direction: Direction.down, // rotate -> right/up once lane opens
+        direction: Direction.down,
         type: ArrowType.pivot,
       ),
       ArrowEntity(
         id: 'g7',
         row: 3,
         col: 1,
-        direction: Direction.right, // rotate 180° -> left once free
+        direction: Direction.right,
         type: ArrowType.pivot,
       ),
       // Supporting standard blockers
@@ -302,21 +342,27 @@ class LevelGenerator {
   // ---------------------------------------------------------------------------
 
   LevelData _generateProceduralLevel(int levelNumber) {
-    final size = gridSizeForLevel(levelNumber);
-    final totalCells = size * size;
-    final density = (0.54 + min(0.20, (levelNumber - 7) * 0.012))
-        .clamp(0.54, 0.74);
+    final (rows, cols) = dimensionsForLevel(levelNumber);
+    final totalCells = rows * cols;
+
+    final density = (0.56 + min(0.18, (levelNumber - 8) * 0.01))
+        .clamp(0.56, 0.74);
     final targetCount = max(14, (totalCells * density).round());
 
+    final deflectorCount = _deflectorCount(levelNumber);
+    final twinPairCount = _twinPairCount(levelNumber);
     final keyLockPairs = _keyLockPairCount(levelNumber);
     final pivotCount = _pivotCount(levelNumber);
 
-    for (var attempt = 0; attempt < 24; attempt++) {
+    for (var attempt = 0; attempt < 28; attempt++) {
       final rng = Random(levelNumber * 7919 + attempt * 104729 + 17);
       final candidate = _buildReversePlacedLevel(
         levelNumber: levelNumber,
-        size: size,
+        rows: rows,
+        cols: cols,
         targetCount: targetCount,
+        deflectorCount: deflectorCount,
+        twinPairCount: twinPairCount,
         keyLockPairs: keyLockPairs,
         pivotCount: pivotCount,
         rng: rng,
@@ -330,15 +376,33 @@ class LevelGenerator {
       }
     }
 
+    // Safe guaranteed-solvable fallback preserving vertical layout & core mechanics.
     final fallbackRng = Random(levelNumber * 31337);
     return _buildReversePlacedLevel(
       levelNumber: levelNumber,
-      size: size,
+      rows: rows,
+      cols: cols,
       targetCount: max(12, (totalCells * 0.48).round()),
+      deflectorCount: min(1, deflectorCount),
+      twinPairCount: min(1, twinPairCount),
       keyLockPairs: 0,
       pivotCount: 0,
       rng: fallbackRng,
     )!;
+  }
+
+  int _deflectorCount(int levelNumber) {
+    if (levelNumber < 5) return 0;
+    if (levelNumber < 10) return 1;
+    if (levelNumber < 16) return 2;
+    return 3;
+  }
+
+  int _twinPairCount(int levelNumber) {
+    if (levelNumber < 8) return 0;
+    if (levelNumber < 14) return 1;
+    if (levelNumber < 24) return 2;
+    return 3;
   }
 
   int _keyLockPairCount(int levelNumber) {
@@ -357,32 +421,107 @@ class LevelGenerator {
 
   LevelData? _buildReversePlacedLevel({
     required int levelNumber,
-    required int size,
+    required int rows,
+    required int cols,
     required int targetCount,
+    required int deflectorCount,
+    required int twinPairCount,
     required int keyLockPairs,
     required int pivotCount,
     required Random rng,
   }) {
-    final occupied = List.generate(size, (_) => List<bool>.filled(size, false));
+    // 1. Place Deflector Mirrors first (sparingly, avoiding direct corners).
+    final deflectors = <DeflectorEntity>[];
+    final deflectorCells = <GridCell>{};
+    if (deflectorCount > 0) {
+      final mirrorCandidates = <GridCell>[];
+      for (var r = 0; r < rows; r++) {
+        for (var c = 0; c < cols; c++) {
+          // Prefer inner cells so rays can meaningfully bounce off mirrors.
+          final innerRow = r >= 1 && r <= rows - 2;
+          final innerCol = c >= 1 && c <= cols - 2;
+          if (innerRow || innerCol) {
+            mirrorCandidates.add(GridCell(r, c));
+          }
+        }
+      }
+      mirrorCandidates.shuffle(rng);
+
+      for (final cell in mirrorCandidates) {
+        if (deflectors.length >= deflectorCount) break;
+        // Space mirrors apart slightly so they rarely create tiny trapping loops.
+        final tooClose = deflectors.any(
+          (d) => (d.row - cell.row).abs() + (d.col - cell.col).abs() < 2,
+        );
+        if (tooClose) continue;
+
+        final orientation = rng.nextBool()
+            ? DeflectorOrientation.slash
+            : DeflectorOrientation.backslash;
+        deflectors.add(
+          DeflectorEntity(
+            id: 'm${levelNumber}_${deflectors.length}',
+            row: cell.row,
+            col: cell.col,
+            orientation: orientation,
+          ),
+        );
+        deflectorCells.add(cell);
+      }
+    }
+
+    final occupied = List.generate(rows, (_) => List<bool>.filled(cols, false));
+    for (final dc in deflectorCells) {
+      occupied[dc.row][dc.col] = true;
+    }
+
     final placed = <ArrowEntity>[];
-    final maxTries = size * size * 18;
+    final deflectorMap = {for (final d in deflectors) d.cell: d};
+    final maxTries = rows * cols * 16;
 
-    final firstRow = (size ~/ 2) + (rng.nextInt(3) - 1).clamp(-1, 1);
-    final firstCol = (size ~/ 2) + (rng.nextInt(3) - 1).clamp(-1, 1);
-    final r0 = firstRow.clamp(0, size - 1);
-    final c0 = firstCol.clamp(0, size - 1);
-    final d0 = Direction.values[rng.nextInt(Direction.values.length)];
-    occupied[r0][c0] = true;
-    placed.add(ArrowEntity(id: 'l${levelNumber}_0', row: r0, col: c0, direction: d0));
+    // Seed first arrow near center.
+    final playableList = <GridCell>[];
+    for (var r = 0; r < rows; r++) {
+      for (var c = 0; c < cols; c++) {
+        if (!deflectorCells.contains(GridCell(r, c))) {
+          playableList.add(GridCell(r, c));
+        }
+      }
+    }
+    if (playableList.isEmpty) return null;
+    playableList.sort((a, b) {
+      final da = (a.row - rows / 2).abs() + (a.col - cols / 2).abs();
+      final db = (b.row - rows / 2).abs() + (b.col - cols / 2).abs();
+      return da.compareTo(db);
+    });
+    final seedPool = playableList.take(min(6, playableList.length)).toList();
+    final seedCell = seedPool[rng.nextInt(seedPool.length)];
+    final seedDirs = Direction.values
+        .where((d) => _isBouncedRayFree(seedCell.row, seedCell.col, d, rows, cols, occupied, deflectorMap))
+        .toList();
+    final d0 = seedDirs.isNotEmpty
+        ? seedDirs[rng.nextInt(seedDirs.length)]
+        : Direction.up;
 
+    occupied[seedCell.row][seedCell.col] = true;
+    placed.add(
+      ArrowEntity(
+        id: 'l${levelNumber}_0',
+        row: seedCell.row,
+        col: seedCell.col,
+        direction: d0,
+      ),
+    );
+
+    // 2. Reverse-place arrows whose full bounced rays are clear against currently placed arrows.
     var consecutiveMisses = 0;
     while (placed.length < targetCount && consecutiveMisses < maxTries) {
-      final cell = _pickCandidateCell(size, occupied, placed, rng);
+      final cell = _pickCandidateCell(rows, cols, occupied, placed, deflectorMap, rng);
       if (cell == null) break;
 
       final validDirs = <Direction>[];
       for (final dir in Direction.values) {
-        if (_isRayEmpty(cell.row, cell.col, dir, size, occupied)) {
+        if (_isBouncedRayFree(cell.row, cell.col, dir, rows, cols, occupied, deflectorMap)) {
           validDirs.add(dir);
         }
       }
@@ -412,6 +551,7 @@ class LevelGenerator {
     final arrows = List<ArrowEntity>.from(placed);
     final assignedIndices = <int>{};
 
+    // 3. Assign Key/Lock pairs (verified solvable without pivot rotations).
     if (keyLockPairs > 0 && arrows.length >= 6) {
       final actualPairs = min(keyLockPairs, arrows.length ~/ 5);
       for (var lockId = 0; lockId < actualPairs; lockId++) {
@@ -442,7 +582,12 @@ class LevelGenerator {
           lockId: lockId,
         );
 
-        final check = BoardEngine(gridSize: size, initialArrows: arrows);
+        final check = BoardEngine(
+          rows: rows,
+          cols: cols,
+          initialArrows: arrows,
+          initialDeflectors: deflectors,
+        );
         if (check.isSolvable(includePivots: false)) {
           assignedIndices
             ..add(lockIdx)
@@ -454,6 +599,50 @@ class LevelGenerator {
       }
     }
 
+    // 4. Assign Twin Arrow pairs only when both arrows can escape simultaneously
+    // without blocking each other in the solved order.
+    if (twinPairCount > 0 && arrows.length >= 8) {
+      var assignedTwins = 0;
+      for (var attempt = 0; attempt < twinPairCount * 8 && assignedTwins < twinPairCount; attempt++) {
+        // Pair arrows from similar reverse-placement wave so neither blocks the other.
+        final candidates = <int>[];
+        for (var i = 0; i < arrows.length; i++) {
+          if (!assignedIndices.contains(i)) candidates.add(i);
+        }
+        if (candidates.length < 2) break;
+
+        // Pick one near the end of placement (easier wave) and another nearby.
+        candidates.sort((a, b) => b.compareTo(a));
+        final idxA = candidates[rng.nextInt(min(candidates.length, 6))];
+        final otherPool = candidates.where((i) => i != idxA).toList();
+        final idxB = otherPool[rng.nextInt(min(otherPool.length, 6))];
+
+        final groupId = 'twin_${levelNumber}_$assignedTwins';
+        final backupA = arrows[idxA];
+        final backupB = arrows[idxB];
+        arrows[idxA] = backupA.copyWith(twinGroupId: groupId);
+        arrows[idxB] = backupB.copyWith(twinGroupId: groupId);
+
+        final check = BoardEngine(
+          rows: rows,
+          cols: cols,
+          initialArrows: arrows,
+          initialDeflectors: deflectors,
+        );
+        if (check.isSolvable(includePivots: false)) {
+          assignedIndices
+            ..add(idxA)
+            ..add(idxB);
+          assignedTwins++;
+        } else {
+          arrows[idxA] = backupA;
+          arrows[idxB] = backupB;
+        }
+      }
+    }
+
+    // 5. Assign Pivot arrows (never overwriting locked/key/twin arrows so
+    // mechanics remain crisp and readable).
     if (pivotCount > 0 && arrows.length >= 8) {
       final candidates = <int>[];
       for (var i = 0; i < arrows.length; i++) {
@@ -481,39 +670,57 @@ class LevelGenerator {
 
     return LevelData(
       levelNumber: levelNumber,
-      gridSize: size,
+      rows: rows,
+      cols: cols,
       arrows: arrows,
+      deflectors: deflectors,
       isHandcrafted: false,
     );
   }
 
   GridCell? _pickCandidateCell(
-    int size,
+    int rows,
+    int cols,
     List<List<bool>> occupied,
     List<ArrowEntity> placed,
+    Map<GridCell, DeflectorEntity> deflectors,
     Random rng,
   ) {
     final blockerCells = <GridCell>[];
     final emptyCells = <GridCell>[];
 
+    // Prefer cells sitting along existing arrows' bounced rays to create deep chains.
     final inExistingRay = <GridCell>{};
     for (final a in placed) {
-      var r = a.row + a.direction.dRow;
-      var c = a.col + a.direction.dCol;
-      while (r >= 0 && r < size && c >= 0 && c < size) {
-        if (!occupied[r][c]) {
-          inExistingRay.add(GridCell(r, c));
+      var dir = a.direction;
+      var r = a.row + dir.dRow;
+      var c = a.col + dir.dCol;
+      final visited = <int>{};
+      final maxSteps = rows * cols * 2;
+      for (var s = 0; s < maxSteps && r >= 0 && r < rows && c >= 0 && c < cols; s++) {
+        final key = ((r * cols + c) << 2) | dir.index;
+        if (!visited.add(key)) break;
+        final cell = GridCell(r, c);
+        final defl = deflectors[cell];
+        if (defl != null) {
+          dir = defl.orientation.reflect(dir);
+          r += dir.dRow;
+          c += dir.dCol;
+          continue;
         }
-        r += a.direction.dRow;
-        c += a.direction.dCol;
+        if (!occupied[r][c]) {
+          inExistingRay.add(cell);
+        }
+        r += dir.dRow;
+        c += dir.dCol;
       }
     }
 
-    for (var r = 0; r < size; r++) {
-      for (var c = 0; c < size; c++) {
+    for (var r = 0; r < rows; r++) {
+      for (var c = 0; c < cols; c++) {
         if (occupied[r][c]) continue;
         final cell = GridCell(r, c);
-        if (!_hasAnyEmptyRay(r, c, size, occupied)) continue;
+        if (!_hasAnyEmptyBouncedRay(r, c, rows, cols, occupied, deflectors)) continue;
         emptyCells.add(cell);
         if (inExistingRay.contains(cell)) {
           blockerCells.add(cell);
@@ -523,7 +730,7 @@ class LevelGenerator {
 
     if (emptyCells.isEmpty) return null;
 
-    if (blockerCells.isNotEmpty && rng.nextDouble() < 0.74) {
+    if (blockerCells.isNotEmpty && rng.nextDouble() < 0.72) {
       return blockerCells[rng.nextInt(blockerCells.length)];
     }
     return emptyCells[rng.nextInt(emptyCells.length)];
@@ -546,32 +753,54 @@ class LevelGenerator {
     return validDirs[rng.nextInt(validDirs.length)];
   }
 
-  bool _hasAnyEmptyRay(
+  bool _hasAnyEmptyBouncedRay(
     int row,
     int col,
-    int size,
+    int rows,
+    int cols,
     List<List<bool>> occupied,
+    Map<GridCell, DeflectorEntity> deflectors,
   ) {
     for (final dir in Direction.values) {
-      if (_isRayEmpty(row, col, dir, size, occupied)) return true;
+      if (_isBouncedRayFree(row, col, dir, rows, cols, occupied, deflectors)) {
+        return true;
+      }
     }
     return false;
   }
 
-  bool _isRayEmpty(
+  bool _isBouncedRayFree(
     int row,
     int col,
-    Direction dir,
-    int size,
+    Direction initialDir,
+    int rows,
+    int cols,
     List<List<bool>> occupied,
+    Map<GridCell, DeflectorEntity> deflectors,
   ) {
+    var dir = initialDir;
     var r = row + dir.dRow;
     var c = col + dir.dCol;
-    while (r >= 0 && r < size && c >= 0 && c < size) {
+    final visited = <int>{};
+    final maxSteps = rows * cols * 4 + 8;
+
+    for (var s = 0; s < maxSteps; s++) {
+      if (r < 0 || r >= rows || c < 0 || c >= cols) return true;
+      final key = ((r * cols + c) << 2) | dir.index;
+      if (!visited.add(key)) return false;
+
+      final defl = deflectors[GridCell(r, c)];
+      if (defl != null) {
+        dir = defl.orientation.reflect(dir);
+        r += dir.dRow;
+        c += dir.dCol;
+        continue;
+      }
+
       if (occupied[r][c]) return false;
       r += dir.dRow;
       c += dir.dCol;
     }
-    return true;
+    return false;
   }
 }

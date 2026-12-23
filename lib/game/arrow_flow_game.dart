@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 
 import '../theme/palette.dart';
 import 'components/arrow_component.dart';
+import 'components/deflector_component.dart';
 import 'components/particle_burst.dart';
 import 'logic/arrow_model.dart';
 import 'logic/board_engine.dart';
@@ -41,6 +42,10 @@ class HudSnapshot {
   final bool isPlaying;
   final bool hasKeyLock;
   final bool hasPivots;
+  final bool hasDeflectors;
+  final bool hasTwins;
+  final bool isDeadlocked;
+  final String? gameOverReason;
   final String? statusBanner;
   final int bonusTimePulse;
 
@@ -67,9 +72,15 @@ class HudSnapshot {
     required this.isPlaying,
     required this.hasKeyLock,
     required this.hasPivots,
+    this.hasDeflectors = false,
+    this.hasTwins = false,
+    this.isDeadlocked = false,
+    this.gameOverReason,
     this.statusBanner,
     this.bonusTimePulse = 0,
   });
+
+  int get arrowsCleared => math.max(0, totalArrows - remainingArrows);
 
   double get progress =>
       totalArrows == 0 ? 1.0 : ((totalArrows - remainingArrows) / totalArrows).clamp(0.0, 1.0);
@@ -86,7 +97,12 @@ class _BoardSurfaceComponent extends PositionComponent {
   final Paint _dotPaint = Paint()..style = PaintingStyle.fill;
   final Paint _rayPaint = Paint()
     ..style = PaintingStyle.stroke
+    ..strokeCap = StrokeCap.round
+    ..strokeJoin = StrokeJoin.round;
+  final Paint _twinLinkPaint = Paint()
+    ..style = PaintingStyle.stroke
     ..strokeCap = StrokeCap.round;
+  final Path _rayPath = Path();
 
   _BoardSurfaceComponent(this.gameRef) : super(priority: 1);
 
@@ -110,41 +126,121 @@ class _BoardSurfaceComponent extends PositionComponent {
       ..strokeWidth = 1.4;
     canvas.drawRRect(outer, _borderPaint);
 
-    final n = gameRef.engine?.gridSize ?? 0;
-    if (n <= 0) return;
+    final engine = gameRef.engine;
+    if (engine == null) return;
 
     final cell = gameRef.cellSize;
     final dotR = (cell * 0.042).clamp(1.6, 3.0);
     _dotPaint.color = palette.gridDot.withValues(alpha: 0.72);
-    for (var r = 0; r < n; r++) {
-      for (var c = 0; c < n; c++) {
+    for (var r = 0; r < engine.rows; r++) {
+      for (var c = 0; c < engine.cols; c++) {
         final center = gameRef.cellCenter(r, c);
         canvas.drawCircle(Offset(center.x, center.y), dotR, _dotPaint);
       }
     }
 
+    // Draw subtle low-opacity dashed glowing link lines between twin pairs.
+    final drawnGroups = <String>{};
+    for (final arrow in engine.activeArrows) {
+      final groupId = arrow.twinGroupId;
+      if (groupId == null || !drawnGroups.add(groupId)) continue;
+      final partner = engine.getTwinPartner(arrow);
+      if (partner == null) continue;
+
+      final p1 = gameRef.cellCenter(arrow.row, arrow.col);
+      final p2 = gameRef.cellCenter(partner.row, partner.col);
+      final isPulsing = gameRef.pulsingTwinGroupId == groupId && gameRef.twinPulseAlpha > 0.01;
+      final pulseStrength = isPulsing ? gameRef.twinPulseAlpha : 0.0;
+
+      final linkColor = isPulsing
+          ? Color.lerp(palette.twin, palette.error, pulseStrength * 0.85)!
+          : palette.twin;
+      final baseAlpha = 0.24 + pulseStrength * 0.68;
+      final strokeW = (cell * 0.04).clamp(1.6, 2.8) + pulseStrength * 2.2;
+
+      _twinLinkPaint
+        ..color = linkColor.withValues(alpha: baseAlpha)
+        ..strokeWidth = strokeW;
+      _drawDashedLine(
+        canvas,
+        Offset(p1.x, p1.y),
+        Offset(p2.x, p2.y),
+        dashLength: (cell * 0.14).clamp(5.0, 9.0),
+        gapLength: (cell * 0.11).clamp(4.0, 7.0),
+        paint: _twinLinkPaint,
+      );
+
+      if (isPulsing) {
+        _twinLinkPaint
+          ..color = linkColor.withValues(alpha: pulseStrength * 0.28)
+          ..strokeWidth = strokeW * 2.4;
+        canvas.drawLine(Offset(p1.x, p1.y), Offset(p2.x, p2.y), _twinLinkPaint);
+      }
+    }
+
+    // Hint ray preview (follows deflector mirror bounces cleanly).
     final hint = gameRef.activeHint;
     if (hint != null && !hint.requiresRotation) {
-      final arrow = gameRef.engine?.getArrowById(hint.arrow.id);
+      final arrow = engine.getArrowById(hint.arrow.id);
       if (arrow != null) {
+        final trace = engine.traceRay(arrow);
         final start = gameRef.cellCenter(arrow.row, arrow.col);
-        final endX = switch (arrow.direction) {
+        _rayPath
+          ..reset()
+          ..moveTo(start.x, start.y);
+
+        for (final wp in trace.bounceWaypoints) {
+          final center = gameRef.cellCenter(wp.cell.row, wp.cell.col);
+          _rayPath.lineTo(center.x, center.y);
+        }
+
+        final lastCenter = gameRef.cellCenter(trace.lastCell.row, trace.lastCell.col);
+        final endX = switch (trace.exitDirection) {
           Direction.right => rect.right + cell * 0.10,
           Direction.left => rect.left - cell * 0.10,
-          _ => start.x,
+          _ => lastCenter.x,
         };
-        final endY = switch (arrow.direction) {
+        final endY = switch (trace.exitDirection) {
           Direction.down => rect.bottom + cell * 0.10,
           Direction.up => rect.top - cell * 0.10,
-          _ => start.y,
+          _ => lastCenter.y,
         };
+        _rayPath.lineTo(endX, endY);
 
         final pulse = 0.5 + 0.5 * math.sin(gameRef.elapsedTime * 4.5);
         _rayPaint
           ..color = palette.hintGlow.withValues(alpha: 0.16 + pulse * 0.18)
           ..strokeWidth = (cell * 0.06).clamp(2.0, 4.0);
-        canvas.drawLine(Offset(start.x, start.y), Offset(endX, endY), _rayPaint);
+        canvas.drawPath(_rayPath, _rayPaint);
       }
+    }
+  }
+
+  void _drawDashedLine(
+    Canvas canvas,
+    Offset start,
+    Offset end, {
+    required double dashLength,
+    required double gapLength,
+    required Paint paint,
+  }) {
+    final dx = end.dx - start.dx;
+    final dy = end.dy - start.dy;
+    final distance = math.sqrt(dx * dx + dy * dy);
+    if (distance < 0.001) return;
+
+    final ux = dx / distance;
+    final uy = dy / distance;
+    var walked = 0.0;
+
+    while (walked < distance) {
+      final segEnd = math.min(walked + dashLength, distance);
+      canvas.drawLine(
+        Offset(start.dx + ux * walked, start.dy + uy * walked),
+        Offset(start.dx + ux * segEnd, start.dy + uy * segEnd),
+        paint,
+      );
+      walked += dashLength + gapLength;
     }
   }
 }
@@ -168,6 +264,7 @@ class ArrowFlowGame extends FlameGame {
   BoardEngine? _engine;
   LevelData? _currentLevel;
   final Map<String, ArrowComponent> _arrowComponents = {};
+  final Map<String, DeflectorComponent> _deflectorComponents = {};
   late final _BoardSurfaceComponent _boardSurface;
 
   ArrowPalette _palette = ArrowPalette.light;
@@ -183,9 +280,13 @@ class ArrowFlowGame extends FlameGame {
   int _bonusTimePulse = 0;
   bool _isPlaying = false;
   bool _isTransitioning = false;
+  bool _isDeadlocked = false;
+  String? _gameOverReason;
   HintSuggestion? _activeHint;
   String? _statusBanner;
   double _statusBannerTimer = 0;
+  String? _pulsingTwinGroupId;
+  double _twinPulseAlpha = 0;
   double _elapsedTime = 0;
 
   // Layout geometry computed dynamically in _recomputeLayout().
@@ -213,6 +314,8 @@ class ArrowFlowGame extends FlameGame {
   HintSuggestion? get activeHint => _activeHint;
   double get elapsedTime => _elapsedTime;
   GameMode get mode => _mode;
+  String? get pulsingTwinGroupId => _pulsingTwinGroupId;
+  double get twinPulseAlpha => _twinPulseAlpha;
 
   @override
   Color backgroundColor() => _palette.background;
@@ -254,6 +357,13 @@ class ArrowFlowGame extends FlameGame {
       if (_statusBannerTimer <= 0) {
         _statusBanner = null;
         _publishSnapshot();
+      }
+    }
+
+    if (_twinPulseAlpha > 0) {
+      _twinPulseAlpha = math.max(0.0, _twinPulseAlpha - dt * 1.65);
+      if (_twinPulseAlpha <= 0) {
+        _pulsingTwinGroupId = null;
       }
     }
 
@@ -362,8 +472,7 @@ class ArrowFlowGame extends FlameGame {
     _combo = 0;
 
     if (record.isClear) {
-      final restored = record.removedArrow!;
-      _score = math.max(0, _score - 10);
+      _score = math.max(0, _score - 10 * record.removedArrows.length);
 
       // Re-lock any arrows that were unlocked by this key.
       for (final lockedId in record.unlockedArrowIds) {
@@ -373,21 +482,23 @@ class ArrowFlowGame extends FlameGame {
         }
       }
 
-      // Remove any stray exiting component sharing the same ID.
-      final existing = _arrowComponents[restored.id];
-      existing?.removeFromParent();
+      for (final restored in record.removedArrows) {
+        // Remove any stray exiting component sharing the same ID.
+        final existing = _arrowComponents[restored.id];
+        existing?.removeFromParent();
 
-      final comp = ArrowComponent(
-        entity: restored,
-        palette: _palette,
-        homePosition: cellCenter(restored.row, restored.col),
-        cellSize: _cellSize,
-        onTapArrow: _handleArrowTap,
-        entranceDelay: 0,
-      );
-      _arrowComponents[restored.id] = comp;
-      add(comp);
-      comp.playRestoreAnimation();
+        final comp = ArrowComponent(
+          entity: restored,
+          palette: _palette,
+          homePosition: cellCenter(restored.row, restored.col),
+          cellSize: _cellSize,
+          onTapArrow: _handleArrowTap,
+          entranceDelay: 0,
+        );
+        _arrowComponents[restored.id] = comp;
+        add(comp);
+        comp.playRestoreAnimation();
+      }
     } else if (record.isRotation) {
       final before = record.rotatedBefore!;
       _arrowComponents[before.id]?.rotateTo(before, counterClockwise: true);
@@ -432,6 +543,9 @@ class ArrowFlowGame extends FlameGame {
     for (final comp in _arrowComponents.values) {
       comp.updatePalette(_palette);
     }
+    for (final defl in _deflectorComponents.values) {
+      defl.updatePalette(_palette);
+    }
     _publishSnapshot();
   }
 
@@ -448,6 +562,10 @@ class ArrowFlowGame extends FlameGame {
       comp.removeFromParent();
     }
     _arrowComponents.clear();
+    for (final defl in _deflectorComponents.values) {
+      defl.removeFromParent();
+    }
+    _deflectorComponents.clear();
     children.whereType<ParticleBurstComponent>().forEach((p) => p.removeFromParent());
 
     _currentLevel = levelGenerator.generateLevel(levelNumber);
@@ -457,6 +575,10 @@ class ArrowFlowGame extends FlameGame {
     _combo = 0;
     _maxCombo = 0;
     _activeHint = null;
+    _isDeadlocked = false;
+    _gameOverReason = null;
+    _pulsingTwinGroupId = null;
+    _twinPulseAlpha = 0;
     _statusBanner = null;
     _statusBannerTimer = 0;
     if (resetScore) _score = 0;
@@ -464,12 +586,24 @@ class ArrowFlowGame extends FlameGame {
 
     _recomputeLayout();
 
+    // Mount deflector mirrors first (underneath arrows).
+    for (final defl in _currentLevel!.deflectors) {
+      final comp = DeflectorComponent(
+        entity: defl,
+        palette: _palette,
+        homePosition: cellCenter(defl.row, defl.col),
+        cellSize: _cellSize,
+      );
+      _deflectorComponents[defl.id] = comp;
+      add(comp);
+    }
+
     // Stagger entrance animation smoothly outward from board center.
-    final n = _currentLevel!.gridSize;
-    final centerIdx = (n - 1) / 2.0;
+    final centerR = (_currentLevel!.rows - 1) / 2.0;
+    final centerC = (_currentLevel!.cols - 1) / 2.0;
     for (final arrow in _currentLevel!.arrows) {
       final dist = math.sqrt(
-        math.pow(arrow.row - centerIdx, 2) + math.pow(arrow.col - centerIdx, 2),
+        math.pow(arrow.row - centerR, 2) + math.pow(arrow.col - centerC, 2),
       );
       final delay = (dist * 0.045).clamp(0.0, 0.28);
 
@@ -486,7 +620,11 @@ class ArrowFlowGame extends FlameGame {
     }
 
     if (markPlaying) {
-      if (levelNumber == 5 && _currentLevel!.hasKeyLock) {
+      if (_currentLevel!.hasDeflectors && levelNumber <= 6) {
+        _showBanner('Arrows bounce off angled Deflector mirrors');
+      } else if (_currentLevel!.hasTwins && levelNumber <= 9) {
+        _showBanner('Linked Twin arrows must both have clear paths');
+      } else if (levelNumber == 5 && _currentLevel!.hasKeyLock) {
         _showBanner('Clear the Key arrow to unlock matching locks');
       } else if (levelNumber == 7 && _currentLevel!.hasPivots) {
         _showBanner('Tap Pivot arrows to rotate safely');
@@ -508,12 +646,16 @@ class ArrowFlowGame extends FlameGame {
         return;
 
       case TapOutcomeKind.cleared:
-        final arrow = result.arrow!;
+        final clearedList = result.clearedArrows.isNotEmpty
+            ? result.clearedArrows
+            : [result.arrow!];
+
+        // Twin pair escape counts as a single combo step (+2 arrows cleared).
         _combo += 1;
         if (_combo > _maxCombo) _maxCombo = _combo;
 
-        final points = 10 + math.min(_combo - 1, 10) * 5;
-        _score += points;
+        final basePoints = (10 + math.min(_combo - 1, 10) * 5) * clearedList.length;
+        _score += basePoints;
 
         // Blitz Mode: +2s bonus on every 5-combo streak!
         if (_mode == GameMode.blitz && _combo > 0 && _combo % 5 == 0) {
@@ -523,36 +665,78 @@ class ArrowFlowGame extends FlameGame {
           _showBanner('+2s Flow Bonus!');
         }
 
-        if (_activeHint?.arrow.id == arrowId) {
+        if (_activeHint != null &&
+            clearedList.any((a) => a.id == _activeHint!.arrow.id)) {
           _activeHint = null;
         }
 
         unawaited(feedback.playArrowEscape(combo: _combo));
 
-        final exitPos = _computeExitPosition(arrow);
-        final burstColor = arrow.type == ArrowType.key
-            ? _palette.keyLockColorFor(arrow.lockId)
-            : (arrow.type == ArrowType.pivot ? _palette.pivot : _palette.accent);
+        for (final arrow in clearedList) {
+          final arrowComp = _arrowComponents.remove(arrow.id);
+          if (arrowComp == null) continue;
 
-        add(
-          ParticleBurstComponent(
-            origin: cellCenter(arrow.row, arrow.col),
-            color: burstColor,
-            count: 9,
-            speedMin: _cellSize * 0.9,
-            speedMax: _cellSize * 2.5,
-            radiusMin: 1.8,
-            radiusMax: 3.8,
-            directionalAngle: arrow.direction.angleRadians,
-            spreadRadians: math.pi * 0.65,
-          ),
-        );
+          final burstColor = arrow.isTwin
+              ? _palette.twin
+              : (arrow.type == ArrowType.key
+                  ? _palette.keyLockColorFor(arrow.lockId)
+                  : (arrow.type == ArrowType.pivot ? _palette.pivot : _palette.accent));
 
-        _arrowComponents.remove(arrowId);
-        comp.playEscapeAnimation(
-          exitPosition: exitPos,
-          onComplete: () => comp.removeFromParent(),
-        );
+          add(
+            ParticleBurstComponent(
+              origin: cellCenter(arrow.row, arrow.col),
+              color: burstColor,
+              count: 9,
+              speedMin: _cellSize * 0.9,
+              speedMax: _cellSize * 2.5,
+              radiusMin: 1.8,
+              radiusMax: 3.8,
+              directionalAngle: arrow.direction.angleRadians,
+              spreadRadians: math.pi * 0.65,
+            ),
+          );
+
+          final trace = result.escapeTraces[arrow.id];
+          if (trace != null && trace.bounceWaypoints.isNotEmpty) {
+            final waypoints = <Vector2>[];
+            final segDirs = <Direction>[arrow.direction];
+            for (final wp in trace.bounceWaypoints) {
+              waypoints.add(cellCenter(wp.cell.row, wp.cell.col));
+              segDirs.add(wp.outgoingDirection);
+            }
+            waypoints.add(_computeExitPositionFromCell(trace.lastCell, trace.exitDirection));
+
+            arrowComp.playEscapeAlongPath(
+              waypoints: waypoints,
+              segmentDirections: segDirs,
+              hitDeflectorIds: trace.hitDeflectorIds,
+              onHitDeflector: (deflId) {
+                final deflComp = _deflectorComponents[deflId];
+                if (deflComp != null) {
+                  deflComp.triggerSparkFlash();
+                  add(
+                    ParticleBurstComponent(
+                      origin: deflComp.position,
+                      color: _palette.deflector,
+                      count: 6,
+                      speedMin: _cellSize * 0.6,
+                      speedMax: _cellSize * 1.6,
+                      radiusMin: 1.4,
+                      radiusMax: 2.8,
+                    ),
+                  );
+                }
+              },
+              onComplete: () => arrowComp.removeFromParent(),
+            );
+          } else {
+            final exitPos = _computeExitPosition(arrow);
+            arrowComp.playEscapeAnimation(
+              exitPosition: exitPos,
+              onComplete: () => arrowComp.removeFromParent(),
+            );
+          }
+        }
 
         if (result.unlockedIds.isNotEmpty) {
           unawaited(feedback.playUnlock());
@@ -576,6 +760,8 @@ class ArrowFlowGame extends FlameGame {
 
         if (_engine!.isCleared) {
           _triggerLevelClear();
+        } else if (_engine!.isDeadlocked()) {
+          _triggerGameOver(reason: 'Board Deadlocked', isDeadlocked: true);
         }
 
       case TapOutcomeKind.rotated:
@@ -588,8 +774,19 @@ class ArrowFlowGame extends FlameGame {
         unawaited(feedback.playPivotRotate());
         _publishSnapshot();
 
+        if (_engine!.isDeadlocked()) {
+          _triggerGameOver(reason: 'Board Deadlocked', isDeadlocked: true);
+        }
+
       case TapOutcomeKind.lockedBlocked:
         comp.playBlockedAnimation();
+        if (result.twinPartner != null) {
+          _arrowComponents[result.twinPartner!.id]?.playBlockedAnimation();
+          if (result.failedTwinGroupId != null) {
+            _pulsingTwinGroupId = result.failedTwinGroupId;
+            _twinPulseAlpha = 1.0;
+          }
+        }
         unawaited(feedback.playLockedTap());
         if (result.arrow?.lockId != null) {
           final keys = _engine!.findKeysForLock(result.arrow!.lockId!);
@@ -604,6 +801,16 @@ class ArrowFlowGame extends FlameGame {
         _combo = 0;
         _lives = math.max(0, _lives - 1);
         comp.playBlockedAnimation();
+        if (result.twinPartner != null) {
+          _arrowComponents[result.twinPartner!.id]?.playBlockedAnimation();
+          if (result.failedTwinGroupId != null) {
+            _pulsingTwinGroupId = result.failedTwinGroupId;
+            _twinPulseAlpha = 1.0;
+          }
+          _showBanner(result.looped ? 'Twin path loops back!' : 'Twin path is blocked');
+        } else if (result.looped) {
+          _showBanner('Mirror loop! Path never exits');
+        }
         if (result.blocker != null) {
           _arrowComponents[result.blocker!.id]?.playSubtlePulse();
         }
@@ -654,9 +861,11 @@ class ArrowFlowGame extends FlameGame {
     });
   }
 
-  void _triggerGameOver({required String reason}) {
+  void _triggerGameOver({required String reason, bool isDeadlocked = false}) {
     _isTransitioning = true;
     _isPlaying = false;
+    _isDeadlocked = isDeadlocked;
+    _gameOverReason = reason;
     _activeHint = null;
     _showBanner(reason);
 
@@ -691,7 +900,8 @@ class ArrowFlowGame extends FlameGame {
   // ---------------------------------------------------------------------------
 
   void _recomputeLayout() {
-    final n = _engine?.gridSize ?? 4;
+    final rows = _engine?.rows ?? 4;
+    final cols = _engine?.cols ?? 4;
     if (size.x <= 0 || size.y <= 0) return;
 
     final horizontalMargin = math.max(20.0, size.x * 0.065);
@@ -700,20 +910,34 @@ class ArrowFlowGame extends FlameGame {
 
     final availW = math.max(120.0, size.x - horizontalMargin * 2);
     final availH = math.max(120.0, size.y - topReserve - bottomReserve);
-    final boardOuterSize = math.min(availW, math.min(availH, 540.0));
 
-    _boardPadding = (boardOuterSize * 0.055).clamp(12.0, 22.0);
-    _cellSize = (boardOuterSize - _boardPadding * 2) / n;
+    final maxOuterW = math.min(availW, 540.0);
+    final maxOuterH = math.min(availH, 600.0);
 
-    final left = (size.x - boardOuterSize) * 0.5;
-    final top = topReserve + (availH - boardOuterSize) * 0.45;
-    _boardRect = Rect.fromLTWH(left, top, boardOuterSize, boardOuterSize);
+    // Reserve roughly 11% of the shorter dimension for padding (5.5% each side).
+    final cellByW = (maxOuterW * 0.89) / cols;
+    final cellByH = (maxOuterH * 0.89) / rows;
+    _cellSize = math.min(cellByW, cellByH);
+    _boardPadding = (_cellSize * math.min(rows, cols) * 0.055).clamp(12.0, 22.0);
+
+    final boardW = cols * _cellSize + _boardPadding * 2;
+    final boardH = rows * _cellSize + _boardPadding * 2;
+
+    final left = (size.x - boardW) * 0.5;
+    final top = topReserve + (availH - boardH) * 0.45;
+    _boardRect = Rect.fromLTWH(left, top, boardW, boardH);
   }
 
   void _layoutAllArrows() {
     for (final comp in _arrowComponents.values) {
       comp.updateLayout(
         newHomePosition: cellCenter(comp.entity.row, comp.entity.col),
+        newCellSize: _cellSize,
+      );
+    }
+    for (final defl in _deflectorComponents.values) {
+      defl.updateLayout(
+        newHomePosition: cellCenter(defl.entity.row, defl.entity.col),
         newCellSize: _cellSize,
       );
     }
@@ -727,11 +951,18 @@ class ArrowFlowGame extends FlameGame {
   }
 
   Vector2 _computeExitPosition(ArrowEntity arrow) {
-    final origin = cellCenter(arrow.row, arrow.col);
+    return _computeExitPositionFromCell(
+      GridCell(arrow.row, arrow.col),
+      arrow.direction,
+    );
+  }
+
+  Vector2 _computeExitPositionFromCell(GridCell cell, Direction dir) {
+    final origin = cellCenter(cell.row, cell.col);
     final travel = math.max(size.x, size.y) * 0.72 + _cellSize * 2;
     return Vector2(
-      origin.x + arrow.direction.dCol * travel,
-      origin.y + arrow.direction.dRow * travel,
+      origin.x + dir.dCol * travel,
+      origin.y + dir.dRow * travel,
     );
   }
 
@@ -765,6 +996,10 @@ class ArrowFlowGame extends FlameGame {
       isPlaying: _isPlaying,
       hasKeyLock: level?.hasKeyLock ?? false,
       hasPivots: level?.hasPivots ?? false,
+      hasDeflectors: level?.hasDeflectors ?? false,
+      hasTwins: level?.hasTwins ?? false,
+      isDeadlocked: _isDeadlocked,
+      gameOverReason: _gameOverReason,
       statusBanner: _statusBanner,
       bonusTimePulse: _bonusTimePulse,
     );

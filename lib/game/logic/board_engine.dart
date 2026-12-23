@@ -5,24 +5,53 @@ import 'arrow_model.dart';
 /// Contains zero Flutter or Flame imports so it can be unit-tested cleanly and
 /// executed deterministically inside the level generator verification pass.
 class BoardEngine {
-  final int gridSize;
+  final int rows;
+  final int cols;
   final Map<String, ArrowEntity> _arrows = {};
+  final Map<GridCell, DeflectorEntity> _deflectors = {};
   late final List<List<String?>> _grid;
   final List<MoveRecord> _history = [];
 
   BoardEngine({
-    required this.gridSize,
+    int? gridSize,
+    int? rows,
+    int? cols,
     required Iterable<ArrowEntity> initialArrows,
-  }) : assert(gridSize > 0, 'gridSize must be positive') {
+    Iterable<DeflectorEntity> initialDeflectors = const [],
+  })  : rows = rows ?? gridSize ?? 4,
+        cols = cols ?? gridSize ?? 4 {
+    assert(this.rows > 0 && this.cols > 0, 'grid dimensions must be positive');
     _grid = List.generate(
-      gridSize,
-      (_) => List<String?>.filled(gridSize, null),
+      this.rows,
+      (_) => List<String?>.filled(this.cols, null),
     );
+
+    for (final deflector in initialDeflectors) {
+      if (!_inBounds(deflector.row, deflector.col)) {
+        throw ArgumentError(
+          'Deflector ${deflector.id} at (${deflector.row}, ${deflector.col}) is outside '
+          'board ${this.rows}x${this.cols}',
+        );
+      }
+      final cell = deflector.cell;
+      if (_deflectors.containsKey(cell)) {
+        throw ArgumentError(
+          'Duplicate deflector at (${deflector.row}, ${deflector.col})',
+        );
+      }
+      _deflectors[cell] = deflector;
+    }
+
     for (final arrow in initialArrows) {
       if (!_inBounds(arrow.row, arrow.col)) {
         throw ArgumentError(
           'Arrow ${arrow.id} at (${arrow.row}, ${arrow.col}) is outside '
-          'gridSize $gridSize',
+          'board ${this.rows}x${this.cols}',
+        );
+      }
+      if (_deflectors.containsKey(GridCell(arrow.row, arrow.col))) {
+        throw ArgumentError(
+          'Arrow ${arrow.id} overlaps deflector at (${arrow.row}, ${arrow.col})',
         );
       }
       if (_grid[arrow.row][arrow.col] != null) {
@@ -35,23 +64,32 @@ class BoardEngine {
     }
   }
 
+  /// Backwards-compatible convenience getter for square boards.
+  int get gridSize => rows >= cols ? rows : cols;
+
   /// Creates an isolated engine from a [LevelData] definition.
   factory BoardEngine.fromLevel(LevelData level) {
     return BoardEngine(
-      gridSize: level.gridSize,
+      rows: level.rows,
+      cols: level.cols,
       initialArrows: level.arrows,
+      initialDeflectors: level.deflectors,
     );
   }
 
   /// Creates a deep copy of the current board state (excluding undo history).
   BoardEngine clone() {
     return BoardEngine(
-      gridSize: gridSize,
+      rows: rows,
+      cols: cols,
       initialArrows: _arrows.values,
+      initialDeflectors: _deflectors.values,
     );
   }
 
   Iterable<ArrowEntity> get activeArrows => _arrows.values;
+
+  Iterable<DeflectorEntity> get deflectors => _deflectors.values;
 
   int get remainingCount => _arrows.length;
 
@@ -61,6 +99,8 @@ class BoardEngine {
 
   int get moveHistoryLength => _history.length;
 
+  bool isCellPlayable(int row, int col) => _inBounds(row, col);
+
   ArrowEntity? getArrowById(String id) => _arrows[id];
 
   ArrowEntity? getArrowAt(int row, int col) {
@@ -69,49 +109,153 @@ class BoardEngine {
     return id == null ? null : _arrows[id];
   }
 
-  /// Returns all grid cells strictly between [arrow] and the board boundary
-  /// along [directionOverride] (defaults to `arrow.direction`).
-  List<GridCell> rayCells(ArrowEntity arrow, {Direction? directionOverride}) {
-    final dir = directionOverride ?? arrow.direction;
-    final cells = <GridCell>[];
-    var r = arrow.row + dir.dRow;
-    var c = arrow.col + dir.dCol;
-    while (_inBounds(r, c)) {
-      cells.add(GridCell(r, c));
-      r += dir.dRow;
-      c += dir.dCol;
-    }
-    return cells;
+  DeflectorEntity? getDeflectorAt(int row, int col) {
+    if (!_inBounds(row, col)) return null;
+    return _deflectors[GridCell(row, col)];
   }
 
-  /// Returns the first active arrow blocking [arrow]'s ray, or null if clear.
-  ArrowEntity? findFirstBlocker(
-    ArrowEntity arrow, {
-    Direction? directionOverride,
-  }) {
-    final dir = directionOverride ?? arrow.direction;
-    var r = arrow.row + dir.dRow;
-    var c = arrow.col + dir.dCol;
-    while (_inBounds(r, c)) {
-      final id = _grid[r][c];
-      if (id != null) {
-        return _arrows[id];
+  /// Returns the linked twin partner of [arrow], or null if not a twin or partner is gone.
+  ArrowEntity? getTwinPartner(ArrowEntity arrow) {
+    final groupId = arrow.twinGroupId;
+    if (groupId == null) return null;
+    for (final other in _arrows.values) {
+      if (other.id != arrow.id && other.twinGroupId == groupId) {
+        return other;
       }
-      r += dir.dRow;
-      c += dir.dCol;
     }
     return null;
   }
 
-  /// Returns true if no active arrow lies along [arrow]'s straight ray to edge.
-  bool isPathClear(ArrowEntity arrow, {Direction? directionOverride}) {
-    return findFirstBlocker(arrow, directionOverride: directionOverride) ==
-        null;
+  /// Returns all active arrows belonging to [twinGroupId].
+  List<ArrowEntity> getTwinGroup(String twinGroupId) {
+    return _arrows.values
+        .where((a) => a.twinGroupId == twinGroupId)
+        .toList();
   }
 
-  /// Returns true if [arrow] can immediately escape when tapped.
+  /// Traces an arrow's ray step-by-step, reflecting off `/` and `\` deflector
+  /// mirrors and guarding against infinite bounce loops.
+  RayTraceResult traceRay(
+    ArrowEntity arrow, {
+    Direction? directionOverride,
+    Set<String>? ignoreArrowIds,
+  }) {
+    var dir = directionOverride ?? arrow.direction;
+    var r = arrow.row + dir.dRow;
+    var c = arrow.col + dir.dCol;
+    var lastCell = GridCell(arrow.row, arrow.col);
+
+    final traversed = <GridCell>[];
+    final bounceWaypoints = <RayWaypoint>[];
+    final hitDeflectorIds = <String>[];
+    final visited = <int>{};
+    final maxSteps = rows * cols * 4 + 8;
+
+    for (var step = 0; step < maxSteps; step++) {
+      if (!_inBounds(r, c)) {
+        return RayTraceResult(
+          isClear: true,
+          exitDirection: dir,
+          lastCell: lastCell,
+          traversedCells: traversed,
+          bounceWaypoints: bounceWaypoints,
+          hitDeflectorIds: hitDeflectorIds,
+        );
+      }
+
+      // Cycle / loop guard keyed by (row, col, direction).
+      final visitKey = ((r * cols + c) << 2) | dir.index;
+      if (!visited.add(visitKey)) {
+        return RayTraceResult(
+          isClear: false,
+          looped: true,
+          exitDirection: dir,
+          lastCell: GridCell(r, c),
+          traversedCells: traversed,
+          bounceWaypoints: bounceWaypoints,
+          hitDeflectorIds: hitDeflectorIds,
+        );
+      }
+
+      final cell = GridCell(r, c);
+      traversed.add(cell);
+      lastCell = cell;
+
+      // Check deflector mirror reflection first.
+      final deflector = _deflectors[cell];
+      if (deflector != null) {
+        dir = deflector.orientation.reflect(dir);
+        hitDeflectorIds.add(deflector.id);
+        bounceWaypoints.add(
+          RayWaypoint(
+            cell: cell,
+            outgoingDirection: dir,
+            deflectorId: deflector.id,
+          ),
+        );
+        r += dir.dRow;
+        c += dir.dCol;
+        continue;
+      }
+
+      // Check arrow collision.
+      final id = _grid[r][c];
+      if (id != null && (ignoreArrowIds == null || !ignoreArrowIds.contains(id))) {
+        final isSelfLoop = id == arrow.id;
+        return RayTraceResult(
+          isClear: false,
+          blocker: _arrows[id],
+          looped: isSelfLoop,
+          exitDirection: dir,
+          lastCell: cell,
+          traversedCells: traversed,
+          bounceWaypoints: bounceWaypoints,
+          hitDeflectorIds: hitDeflectorIds,
+        );
+      }
+
+      r += dir.dRow;
+      c += dir.dCol;
+    }
+
+    // Safety loop guard fallback.
+    return RayTraceResult(
+      isClear: false,
+      looped: true,
+      exitDirection: dir,
+      lastCell: lastCell,
+      traversedCells: traversed,
+      bounceWaypoints: bounceWaypoints,
+      hitDeflectorIds: hitDeflectorIds,
+    );
+  }
+
+  /// Returns all grid cells traversed by [arrow]'s ray before exiting or stopping.
+  List<GridCell> rayCells(ArrowEntity arrow, {Direction? directionOverride}) {
+    return traceRay(arrow, directionOverride: directionOverride).traversedCells;
+  }
+
+  /// Returns the first active arrow blocking [arrow]'s ray, or null if clear/looped.
+  ArrowEntity? findFirstBlocker(
+    ArrowEntity arrow, {
+    Direction? directionOverride,
+  }) {
+    return traceRay(arrow, directionOverride: directionOverride).blocker;
+  }
+
+  /// Returns true if [arrow]'s full traced ray (including mirror bounces) exits cleanly.
+  bool isPathClear(ArrowEntity arrow, {Direction? directionOverride}) {
+    return traceRay(arrow, directionOverride: directionOverride).isClear;
+  }
+
+  /// Returns true if [arrow] (and its linked twin, if any) can immediately escape when tapped.
   bool canEscape(ArrowEntity arrow) {
     if (arrow.isLocked) return false;
+    final partner = getTwinPartner(arrow);
+    if (partner != null) {
+      if (partner.isLocked) return false;
+      return isPathClear(arrow) && isPathClear(partner);
+    }
     return isPathClear(arrow);
   }
 
@@ -124,6 +268,30 @@ class BoardEngine {
       }
     }
     return result;
+  }
+
+  /// Alias matching the automatic deadlock check API: returns all immediately
+  /// escapable arrows on the current board.
+  List<ArrowEntity> findEscapableMoves() => findEscapableArrows();
+
+  /// True when remaining arrows > 0 and no escapable move (and no unblocking
+  /// pivot rotation) exists on the board.
+  bool isDeadlocked({bool includePivotRotations = true}) {
+    if (_arrows.isEmpty) return false;
+    if (findEscapableMoves().isNotEmpty) return false;
+    if (!includePivotRotations) return true;
+
+    for (final arrow in _arrows.values) {
+      if (arrow.type != ArrowType.pivot) continue;
+      var testDir = arrow.direction;
+      for (var turn = 1; turn <= 3; turn++) {
+        testDir = testDir.rotatedClockwise;
+        if (isPathClear(arrow, directionOverride: testDir)) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 
   /// Finds matching Key arrow(s) for a given [lockId].
@@ -140,9 +308,81 @@ class BoardEngine {
       return const TapResult(kind: TapOutcomeKind.invalid);
     }
 
-    // Locked arrows cannot escape until their matching key leaves.
-    // We signal lockedBlocked so the UI can shake it and pulse the key
-    // without unfairly punishing the player with a lost life.
+    final partner = getTwinPartner(arrow);
+
+    // Linked twin arrow pair handling.
+    if (partner != null) {
+      if (arrow.isLocked || partner.isLocked) {
+        final lockedOne = arrow.isLocked ? arrow : partner;
+        return TapResult(
+          kind: TapOutcomeKind.lockedBlocked,
+          arrow: lockedOne,
+          twinPartner: lockedOne.id == arrow.id ? partner : arrow,
+          failedArrow: lockedOne,
+          failedTwinGroupId: arrow.twinGroupId,
+        );
+      }
+
+      final traceA = traceRay(arrow);
+      final traceB = traceRay(partner);
+
+      if (traceA.isClear && traceB.isClear) {
+        _removeArrow(arrow);
+        _removeArrow(partner);
+
+        final unlockedIds = <String>[];
+        for (final removed in [arrow, partner]) {
+          if (removed.type == ArrowType.key && removed.lockId != null) {
+            final matching = _arrows.values
+                .where(
+                  (a) =>
+                      a.type == ArrowType.locked &&
+                      !a.isUnlocked &&
+                      a.lockId == removed.lockId,
+                )
+                .toList();
+            for (final target in matching) {
+              _arrows[target.id] = target.copyWith(isUnlocked: true);
+              unlockedIds.add(target.id);
+            }
+          }
+        }
+
+        _history.add(
+          MoveRecord(
+            removedArrows: [arrow, partner],
+            unlockedArrowIds: unlockedIds,
+          ),
+        );
+
+        return TapResult(
+          kind: TapOutcomeKind.cleared,
+          arrow: arrow,
+          twinPartner: partner,
+          clearedArrows: [arrow, partner],
+          unlockedIds: unlockedIds,
+          escapeTraces: {
+            arrow.id: traceA,
+            partner.id: traceB,
+          },
+        );
+      }
+
+      // If either twin is blocked or enters a loop, neither escapes and costs 1 heart.
+      final failed = !traceA.isClear ? arrow : partner;
+      final failedTrace = !traceA.isClear ? traceA : traceB;
+      return TapResult(
+        kind: TapOutcomeKind.blocked,
+        arrow: arrow,
+        twinPartner: partner,
+        failedArrow: failed,
+        failedTwinGroupId: arrow.twinGroupId,
+        blocker: failedTrace.blocker,
+        looped: failedTrace.looped,
+      );
+    }
+
+    // Standard single-arrow handling.
     if (arrow.isLocked) {
       return TapResult(
         kind: TapOutcomeKind.lockedBlocked,
@@ -150,9 +390,8 @@ class BoardEngine {
       );
     }
 
-    // Clear path: remove arrow (works for standard, key, unlocked, and pivot).
-    final blocker = findFirstBlocker(arrow);
-    if (blocker == null) {
+    final trace = traceRay(arrow);
+    if (trace.isClear) {
       _removeArrow(arrow);
       final unlockedIds = <String>[];
 
@@ -173,7 +412,7 @@ class BoardEngine {
 
       _history.add(
         MoveRecord(
-          removedArrow: arrow,
+          removedArrows: [arrow],
           unlockedArrowIds: unlockedIds,
         ),
       );
@@ -181,7 +420,9 @@ class BoardEngine {
       return TapResult(
         kind: TapOutcomeKind.cleared,
         arrow: arrow,
+        clearedArrows: [arrow],
         unlockedIds: unlockedIds,
+        escapeTraces: {arrow.id: trace},
       );
     }
 
@@ -201,27 +442,31 @@ class BoardEngine {
         kind: TapOutcomeKind.rotated,
         arrow: arrow,
         updatedArrow: rotated,
-        blocker: blocker,
+        blocker: trace.blocker,
+        looped: trace.looped,
       );
     }
 
-    // Physically blocked standard / key / unlocked arrow.
+    // Physically blocked or looped standard / key / unlocked arrow.
     return TapResult(
       kind: TapOutcomeKind.blocked,
       arrow: arrow,
-      blocker: blocker,
+      failedArrow: arrow,
+      blocker: trace.blocker,
+      looped: trace.looped,
     );
   }
 
-  /// Reverts the most recent successful clear or pivot rotation.
+  /// Reverts the most recent successful clear (including twin pair) or pivot rotation.
   MoveRecord? undo() {
     if (_history.isEmpty) return null;
     final record = _history.removeLast();
 
     if (record.isClear) {
-      final restored = record.removedArrow!;
-      _arrows[restored.id] = restored;
-      _grid[restored.row][restored.col] = restored.id;
+      for (final restored in record.removedArrows) {
+        _arrows[restored.id] = restored;
+        _grid[restored.row][restored.col] = restored.id;
+      }
 
       for (final lockedId in record.unlockedArrowIds) {
         final target = _arrows[lockedId];
@@ -247,6 +492,7 @@ class BoardEngine {
 
       for (final candidate in escapable) {
         var score = _countDirectlyFreedIfRemoved(candidate) * 10;
+        if (candidate.isTwin) score += 6;
         if (candidate.type == ArrowType.key && candidate.lockId != null) {
           final lockedCount = _arrows.values
               .where(
@@ -332,16 +578,10 @@ class BoardEngine {
   }
 
   /// Returns true if an arrow placed at ([row], [col]) pointing [dir] would
-  /// have an unobstructed path across currently occupied cells.
+  /// have an unobstructed path across currently occupied cells (including mirror bounces).
   bool isRayFree(int row, int col, Direction dir) {
-    var r = row + dir.dRow;
-    var c = col + dir.dCol;
-    while (_inBounds(r, c)) {
-      if (_grid[r][c] != null) return false;
-      r += dir.dRow;
-      c += dir.dCol;
-    }
-    return true;
+    final probe = ArrowEntity(id: '__probe', row: row, col: col, direction: dir);
+    return traceRay(probe).isClear;
   }
 
   /// Counts how many currently blocked arrows would become unblocked if
@@ -364,6 +604,6 @@ class BoardEngine {
   }
 
   bool _inBounds(int row, int col) {
-    return row >= 0 && row < gridSize && col >= 0 && col < gridSize;
+    return row >= 0 && row < rows && col >= 0 && col < cols;
   }
 }

@@ -135,6 +135,189 @@ void main() {
       expect(hint!.arrow.id, 'k');
       expect(hint.requiresRotation, isFalse);
     });
+
+    test('deflector mirrors reflect rays in all 4 directions', () {
+      // Slash `/` reflections
+      expect(DeflectorOrientation.slash.reflect(Direction.right), Direction.up);
+      expect(DeflectorOrientation.slash.reflect(Direction.left), Direction.down);
+      expect(DeflectorOrientation.slash.reflect(Direction.up), Direction.right);
+      expect(DeflectorOrientation.slash.reflect(Direction.down), Direction.left);
+
+      // Backslash `\` reflections
+      expect(DeflectorOrientation.backslash.reflect(Direction.right), Direction.down);
+      expect(DeflectorOrientation.backslash.reflect(Direction.left), Direction.up);
+      expect(DeflectorOrientation.backslash.reflect(Direction.up), Direction.left);
+      expect(DeflectorOrientation.backslash.reflect(Direction.down), Direction.right);
+
+      // Arrow bouncing right -> up off `/` exits top edge cleanly
+      final engine = BoardEngine(
+        gridSize: 4,
+        initialArrows: const [
+          ArrowEntity(id: 'bounce', row: 2, col: 0, direction: Direction.right),
+        ],
+        initialDeflectors: const [
+          DeflectorEntity(
+            id: 'm0',
+            row: 2,
+            col: 2,
+            orientation: DeflectorOrientation.slash,
+          ),
+        ],
+      );
+
+      final trace = engine.traceRay(engine.getArrowById('bounce')!);
+      expect(trace.isClear, isTrue);
+      expect(trace.looped, isFalse);
+      expect(trace.exitDirection, Direction.up);
+      expect(trace.hitDeflectorIds, ['m0']);
+      expect(trace.bounceWaypoints.length, 1);
+
+      final tap = engine.tapArrow('bounce');
+      expect(tap.kind, TapOutcomeKind.cleared);
+      expect(engine.isCleared, isTrue);
+    });
+
+    test('mirror loop guard treats infinite bounce cycle as blocked', () {
+      // Four mirrors forming a closed rectangle loop:
+      // (1,1) `/`  <---  (1,2) `\`
+      //   |                ^
+      //   v                |
+      // (2,1) `\`  --->  (2,2) `/`
+      // Wait: arrow moving right from (1,0) hits (1,1) `\` -> down -> (2,1) `\` -> right -> (2,2) `/` -> up -> (1,2) `\` -> left -> (1,1) `\` -> up
+      // Let's use the exact 4-mirror closed cycle:
+      // (1,1) `/` (from left -> down, from up -> right)
+      // (1,3) `\` (from right -> down, from up -> left)
+      // Wait:
+      // Enter (1,1) moving down -> hits `\` -> right -> (1,3) hits `\` -> down...
+      // Closed CW cycle:
+      // top-left  (1,1) `/` : left->down, up->right
+      // top-right (1,3) `\` : right->down, up->left
+      // bot-right (3,3) `/` : down->left, right->up
+      // bot-left  (3,1) `\` : left->up, down->right
+      // Check CW: (1,2)->right->(1,3)`\`->down->(3,3)`/`->left->(3,1)`\`->up->(1,1)`/`->right->(1,3)!
+      final engine = BoardEngine(
+        gridSize: 5,
+        initialArrows: const [
+          ArrowEntity(id: 'looper', row: 1, col: 2, direction: Direction.right),
+        ],
+        initialDeflectors: const [
+          DeflectorEntity(id: 'tl', row: 1, col: 1, orientation: DeflectorOrientation.slash),
+          DeflectorEntity(id: 'tr', row: 1, col: 3, orientation: DeflectorOrientation.backslash),
+          DeflectorEntity(id: 'br', row: 3, col: 3, orientation: DeflectorOrientation.slash),
+          DeflectorEntity(id: 'bl', row: 3, col: 1, orientation: DeflectorOrientation.backslash),
+        ],
+      );
+
+      final trace = engine.traceRay(engine.getArrowById('looper')!);
+      expect(trace.isClear, isFalse);
+      expect(trace.looped, isTrue);
+
+      final res = engine.tapArrow('looper');
+      expect(res.kind, TapOutcomeKind.blocked);
+      expect(res.looped, isTrue);
+      expect(engine.remainingCount, 1);
+    });
+
+    test('twin arrows escape together and undo together', () {
+      final engine = BoardEngine(
+        gridSize: 4,
+        initialArrows: const [
+          ArrowEntity(
+            id: 't1',
+            row: 0,
+            col: 1,
+            direction: Direction.up,
+            twinGroupId: 'pairA',
+          ),
+          ArrowEntity(
+            id: 't2',
+            row: 3,
+            col: 2,
+            direction: Direction.down,
+            twinGroupId: 'pairA',
+          ),
+        ],
+      );
+
+      final tap = engine.tapArrow('t1');
+      expect(tap.kind, TapOutcomeKind.cleared);
+      expect(tap.clearedArrows.length, 2);
+      expect(engine.isCleared, isTrue);
+
+      // Single undo restores both twin arrows.
+      engine.undo();
+      expect(engine.remainingCount, 2);
+      expect(engine.getArrowById('t1'), isNotNull);
+      expect(engine.getArrowById('t2'), isNotNull);
+    });
+
+    test('twin arrows fail if either path is blocked or hits its twin', () {
+      final engineBlocked = BoardEngine(
+        gridSize: 4,
+        initialArrows: const [
+          ArrowEntity(
+            id: 't1',
+            row: 0,
+            col: 1,
+            direction: Direction.up,
+            twinGroupId: 'pairB',
+          ),
+          ArrowEntity(
+            id: 't2',
+            row: 2,
+            col: 2,
+            direction: Direction.right,
+            twinGroupId: 'pairB',
+          ),
+          ArrowEntity(id: 'blocker', row: 2, col: 3, direction: Direction.up),
+        ],
+      );
+
+      final resBlocked = engineBlocked.tapArrow('t1');
+      expect(resBlocked.kind, TapOutcomeKind.blocked);
+      expect(resBlocked.failedArrow?.id, 't2');
+      expect(resBlocked.failedTwinGroupId, 'pairB');
+      expect(resBlocked.blocker?.id, 'blocker');
+      expect(engineBlocked.remainingCount, 3);
+
+      // Twins facing each other must also be blocked.
+      final engineFacing = BoardEngine(
+        gridSize: 4,
+        initialArrows: const [
+          ArrowEntity(
+            id: 'f1',
+            row: 1,
+            col: 0,
+            direction: Direction.right,
+            twinGroupId: 'pairC',
+          ),
+          ArrowEntity(
+            id: 'f2',
+            row: 1,
+            col: 3,
+            direction: Direction.left,
+            twinGroupId: 'pairC',
+          ),
+        ],
+      );
+
+      final resFacing = engineFacing.tapArrow('f1');
+      expect(resFacing.kind, TapOutcomeKind.blocked);
+      expect(engineFacing.remainingCount, 2);
+    });
+
+    test('deadlock detection returns true when no moves exist', () {
+      final engine = BoardEngine(
+        gridSize: 4,
+        initialArrows: const [
+          ArrowEntity(id: 'a', row: 1, col: 0, direction: Direction.right),
+          ArrowEntity(id: 'b', row: 1, col: 3, direction: Direction.left),
+        ],
+      );
+
+      expect(engine.findEscapableMoves(), isEmpty);
+      expect(engine.isDeadlocked(), isTrue);
+    });
   });
 
   group('LevelGenerator', () {
@@ -173,8 +356,10 @@ void main() {
       expect(l4.arrows.length, inInclusiveRange(14, 16));
       expect(l5.gridSize, 6);
       expect(l5.hasKeyLock, isTrue);
+      expect(l5.hasDeflectors, isTrue);
       expect(l6.gridSize, 6);
       expect(l6.hasKeyLock, isTrue);
+      expect(l6.hasDeflectors, isTrue);
       expect(l7.gridSize, 6);
       expect(l7.hasPivots, isTrue);
     });
@@ -183,7 +368,8 @@ void main() {
       for (var lvl = 8; lvl <= 40; lvl++) {
         final a = generator.generateLevel(lvl);
         final b = generator.generateLevel(lvl);
-        expect(a.gridSize, equals(b.gridSize));
+        expect(a.rows, equals(b.rows));
+        expect(a.cols, equals(b.cols));
         expect(a.arrows.length, equals(b.arrows.length));
         expect(
           BoardEngine.fromLevel(a).isSolvable(),
@@ -196,10 +382,19 @@ void main() {
           reason: 'Level $lvl should contain Key & Lock pair(s)',
         );
         expect(
-          a.hasPivots,
+          a.hasDeflectors,
           isTrue,
-          reason: 'Level $lvl should contain Pivot arrow(s)',
+          reason: 'Level $lvl should contain Deflector mirror(s)',
         );
+        expect(
+          a.hasTwins,
+          isTrue,
+          reason: 'Level $lvl should contain Twin arrow pair(s)',
+        );
+        if (lvl >= 10) {
+          expect(a.rows, greaterThan(a.cols),
+              reason: 'Level $lvl should use a taller vertical board');
+        }
       }
     });
   });

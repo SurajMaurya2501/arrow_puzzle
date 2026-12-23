@@ -26,6 +26,10 @@ class ArrowPalette {
   final Color heartEmpty;
   final Color hintGlow;
   final Color shadow;
+  final Color deflector;
+  final Color deflectorGlow;
+  final Color twin;
+  final Color twinGlow;
   final List<Color> keyLockColors;
 
   const ArrowPalette({
@@ -52,6 +56,10 @@ class ArrowPalette {
     required this.heartEmpty,
     required this.hintGlow,
     required this.shadow,
+    required this.deflector,
+    required this.deflectorGlow,
+    required this.twin,
+    required this.twinGlow,
     required this.keyLockColors,
   });
 
@@ -80,6 +88,10 @@ class ArrowPalette {
     heartEmpty: Color(0xFFDDD8CD),
     hintGlow: Color(0xFF2B7A78),
     shadow: Color(0x141F2421),
+    deflector: Color(0xFF1A8CA6),
+    deflectorGlow: Color(0x3822B8CF),
+    twin: Color(0xFF9C5FA8),
+    twinGlow: Color(0x38B97AC4),
     keyLockColors: [
       Color(0xFFC88A2E), // warm ochre gold
       Color(0xFF2B7A78), // muted teal
@@ -112,6 +124,10 @@ class ArrowPalette {
     heartEmpty: Color(0xFF2F353E),
     hintGlow: Color(0xFF58C4BD),
     shadow: Color(0x40000000),
+    deflector: Color(0xFF56D4E8),
+    deflectorGlow: Color(0x4456D4E8),
+    twin: Color(0xFFC98BE8),
+    twinGlow: Color(0x40C98BE8),
     keyLockColors: [
       Color(0xFFEAB354), // soft amber gold
       Color(0xFF58C4BD), // seafoam teal
@@ -144,6 +160,10 @@ class ArrowPalette {
     heartEmpty: Color(0xFFD3DDD0),
     hintGlow: Color(0xFF4A7C59),
     shadow: Color(0x141E2B24),
+    deflector: Color(0xFF2F8B8A),
+    deflectorGlow: Color(0x382F8B8A),
+    twin: Color(0xFF8C5D99),
+    twinGlow: Color(0x388C5D99),
     keyLockColors: [
       Color(0xFFC48B2B),
       Color(0xFF3A7B73),

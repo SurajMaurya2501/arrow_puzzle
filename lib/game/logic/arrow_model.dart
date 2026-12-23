@@ -77,6 +77,33 @@ enum ArrowType {
   pivot,
 }
 
+/// Orientation of a bumper/deflector mirror cell.
+enum DeflectorOrientation {
+  /// `/` mirror: right→up, left→down, up→right, down→left.
+  slash,
+
+  /// `\` mirror: right→down, left→up, up→left, down→right.
+  backslash;
+
+  /// Computes the reflected cardinal direction when a ray enters this mirror.
+  Direction reflect(Direction incoming) {
+    return switch (this) {
+      DeflectorOrientation.slash => switch (incoming) {
+          Direction.right => Direction.up,
+          Direction.left => Direction.down,
+          Direction.up => Direction.right,
+          Direction.down => Direction.left,
+        },
+      DeflectorOrientation.backslash => switch (incoming) {
+          Direction.right => Direction.down,
+          Direction.left => Direction.up,
+          Direction.up => Direction.left,
+          Direction.down => Direction.right,
+        },
+    };
+  }
+}
+
 /// Supported gameplay modes.
 enum GameMode {
   /// Relaxed, untimed puzzle solving with 3 hearts.
@@ -105,6 +132,63 @@ class GridCell {
   String toString() => 'GridCell($row, $col)';
 }
 
+/// Immutable definition of a bumper/deflector mirror placed in a cell.
+class DeflectorEntity {
+  final String id;
+  final int row;
+  final int col;
+  final DeflectorOrientation orientation;
+
+  const DeflectorEntity({
+    required this.id,
+    required this.row,
+    required this.col,
+    required this.orientation,
+  });
+
+  GridCell get cell => GridCell(row, col);
+
+  @override
+  String toString() =>
+      'DeflectorEntity($id @ ($row,$col) ${orientation == DeflectorOrientation.slash ? "/" : "\\"})';
+}
+
+/// A turning point or segment end along a traced arrow ray.
+class RayWaypoint {
+  final GridCell cell;
+  final Direction outgoingDirection;
+  final String? deflectorId;
+
+  const RayWaypoint({
+    required this.cell,
+    required this.outgoingDirection,
+    this.deflectorId,
+  });
+}
+
+/// Result of tracing an arrow's step-by-step ray including mirror bounces.
+class RayTraceResult {
+  final bool isClear;
+  final ArrowEntity? blocker;
+  final bool looped;
+  final Direction exitDirection;
+  final GridCell lastCell;
+  final List<GridCell> traversedCells;
+  final List<RayWaypoint> bounceWaypoints;
+  final List<String> hitDeflectorIds;
+
+  const RayTraceResult({
+    required this.isClear,
+    this.blocker,
+    this.looped = false,
+    required this.exitDirection,
+    required this.lastCell,
+    this.traversedCells = const [],
+    this.bounceWaypoints = const [],
+    this.hitDeflectorIds = const [],
+  });
+}
+
 /// Pure data model representing a single arrow on the board.
 class ArrowEntity {
   final String id;
@@ -115,6 +199,9 @@ class ArrowEntity {
   final int? lockId;
   final bool isUnlocked;
 
+  /// Optional identifier linking two twin arrows that must escape together.
+  final String? twinGroupId;
+
   const ArrowEntity({
     required this.id,
     required this.row,
@@ -123,10 +210,14 @@ class ArrowEntity {
     this.type = ArrowType.standard,
     this.lockId,
     this.isUnlocked = false,
+    this.twinGroupId,
   });
 
   /// True if this arrow is currently sealed by an uncollected key.
   bool get isLocked => type == ArrowType.locked && !isUnlocked;
+
+  /// True if this arrow belongs to a linked twin pair.
+  bool get isTwin => twinGroupId != null;
 
   ArrowEntity copyWith({
     String? id,
@@ -136,6 +227,8 @@ class ArrowEntity {
     ArrowType? type,
     int? lockId,
     bool? isUnlocked,
+    String? twinGroupId,
+    bool clearTwinGroupId = false,
   }) {
     return ArrowEntity(
       id: id ?? this.id,
@@ -145,45 +238,59 @@ class ArrowEntity {
       type: type ?? this.type,
       lockId: lockId ?? this.lockId,
       isUnlocked: isUnlocked ?? this.isUnlocked,
+      twinGroupId: clearTwinGroupId ? null : (twinGroupId ?? this.twinGroupId),
     );
   }
 
   @override
   String toString() =>
-      'ArrowEntity($id @ ($row,$col) $direction $type lock:$lockId unlocked:$isUnlocked)';
+      'ArrowEntity($id @ ($row,$col) $direction $type lock:$lockId unlocked:$isUnlocked twin:$twinGroupId)';
 }
 
 /// Immutable definition of a playable level.
 class LevelData {
   final int levelNumber;
-  final int gridSize;
+  final int rows;
+  final int cols;
   final List<ArrowEntity> arrows;
+  final List<DeflectorEntity> deflectors;
   final bool isHandcrafted;
   final String? title;
 
   const LevelData({
     required this.levelNumber,
-    required this.gridSize,
+    int? gridSize,
+    int? rows,
+    int? cols,
     required this.arrows,
+    this.deflectors = const [],
     this.isHandcrafted = false,
     this.title,
-  });
+  })  : rows = rows ?? gridSize ?? 4,
+        cols = cols ?? gridSize ?? 4;
+
+  /// Backwards-compatible convenience getter when board is square.
+  int get gridSize => math.max(rows, cols);
 
   bool get hasKeyLock =>
       arrows.any((a) => a.type == ArrowType.key || a.type == ArrowType.locked);
 
   bool get hasPivots => arrows.any((a) => a.type == ArrowType.pivot);
+
+  bool get hasDeflectors => deflectors.isNotEmpty;
+
+  bool get hasTwins => arrows.any((a) => a.twinGroupId != null);
 }
 
 /// Outcome category for tapping an arrow.
 enum TapOutcomeKind {
-  /// Arrow escaped off the board.
+  /// Arrow (or linked twin pair) escaped off the board.
   cleared,
 
-  /// Arrow's ray is blocked by another arrow (costs 1 life).
+  /// Arrow's ray (or its twin's ray) is blocked or looped (costs 1 life).
   blocked,
 
-  /// Arrow is locked by a matching Key arrow that hasn't escaped yet.
+  /// Arrow (or its twin) is locked by a matching Key arrow that hasn't escaped yet.
   lockedBlocked,
 
   /// Pivot arrow rotated 90° clockwise because its path was blocked (no penalty).
@@ -202,6 +309,24 @@ class TapResult {
   final List<String> unlockedIds;
   final int previousCombo;
 
+  /// All arrows cleared by this tap (1 normally, 2 for a twin pair).
+  final List<ArrowEntity> clearedArrows;
+
+  /// Linked twin partner if the tapped arrow belongs to a twin pair.
+  final ArrowEntity? twinPartner;
+
+  /// The specific arrow whose path failed (useful for twin feedback).
+  final ArrowEntity? failedArrow;
+
+  /// Group ID of a twin pair whose move failed.
+  final String? failedTwinGroupId;
+
+  /// True if the blocked arrow entered an infinite mirror bounce loop.
+  final bool looped;
+
+  /// Precomputed ray traces for smooth segmented bounce escape animations.
+  final Map<String, RayTraceResult> escapeTraces;
+
   const TapResult({
     required this.kind,
     this.arrow,
@@ -209,24 +334,35 @@ class TapResult {
     this.blocker,
     this.unlockedIds = const [],
     this.previousCombo = 0,
+    this.clearedArrows = const [],
+    this.twinPartner,
+    this.failedArrow,
+    this.failedTwinGroupId,
+    this.looped = false,
+    this.escapeTraces = const {},
   });
 }
 
 /// Reversible action stored in [BoardEngine]'s move history for Undo.
 class MoveRecord {
-  final ArrowEntity? removedArrow;
+  final List<ArrowEntity> removedArrows;
   final List<String> unlockedArrowIds;
   final ArrowEntity? rotatedBefore;
   final ArrowEntity? rotatedAfter;
 
-  const MoveRecord({
-    this.removedArrow,
+  MoveRecord({
+    ArrowEntity? removedArrow,
+    List<ArrowEntity>? removedArrows,
     this.unlockedArrowIds = const [],
     this.rotatedBefore,
     this.rotatedAfter,
-  });
+  }) : removedArrows = removedArrows ??
+            (removedArrow != null ? [removedArrow] : const []);
 
-  bool get isClear => removedArrow != null;
+  ArrowEntity? get removedArrow =>
+      removedArrows.isNotEmpty ? removedArrows.first : null;
+
+  bool get isClear => removedArrows.isNotEmpty;
   bool get isRotation => rotatedBefore != null && rotatedAfter != null;
 }
 
