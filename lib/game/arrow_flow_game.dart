@@ -13,6 +13,7 @@ import 'components/particle_burst.dart';
 import 'logic/arrow_model.dart';
 import 'logic/board_engine.dart';
 import 'logic/level_generator.dart';
+import 'logic/star_rating.dart';
 import 'services/feedback_service.dart';
 import 'services/storage_service.dart';
 
@@ -49,6 +50,13 @@ class HudSnapshot {
   final String? gameOverReason;
   final String? statusBanner;
   final int bonusTimePulse;
+  final int mistakesMade;
+  final int hintsUsed;
+  final int earnedStars;
+  final bool isNewBestStars;
+  final Map<int, int> levelStars;
+  final int totalStars;
+  final int perfectLevelsCount;
 
   const HudSnapshot({
     required this.levelNumber,
@@ -80,6 +88,13 @@ class HudSnapshot {
     this.gameOverReason,
     this.statusBanner,
     this.bonusTimePulse = 0,
+    this.mistakesMade = 0,
+    this.hintsUsed = 0,
+    this.earnedStars = 0,
+    this.isNewBestStars = false,
+    this.levelStars = const {},
+    this.totalStars = 0,
+    this.perfectLevelsCount = 0,
   });
 
   int get arrowsCleared => math.max(0, totalArrows - remainingArrows);
@@ -277,6 +292,13 @@ class ArrowFlowGame extends FlameGame {
   int _combo = 0;
   int _maxCombo = 0;
   int _totalArrows = 0;
+  int _mistakesMade = 0;
+  int _hintsUsed = 0;
+  int _earnedStars = 0;
+  bool _isNewBestStars = false;
+  Map<int, int> _cachedLevelStars = const {};
+  int _cachedTotalStars = 0;
+  int _cachedPerfectLevelsCount = 0;
   double _blitzSecondsLeft = blitzInitialSeconds;
   int _lastDisplayedSecond = 60;
   int _bonusTimePulse = 0;
@@ -284,6 +306,7 @@ class ArrowFlowGame extends FlameGame {
   bool _isOnHome = true;
   bool _isTransitioning = false;
   bool _isGuidePaused = false;
+  bool _suppressTipsOnce = false;
   bool _isDeadlocked = false;
   final List<String> _pendingMechanicQueue = [];
   String? _gameOverReason;
@@ -346,6 +369,7 @@ class ArrowFlowGame extends FlameGame {
     _palette = ArrowPalette.byId(storage.selectedThemeId);
     themeIdNotifier.value = _palette.id;
     _levelNumber = storage.currentLevel;
+    _syncStarStatsFromStorage();
 
     _boardSurface = _BoardSurfaceComponent(this);
     add(_boardSurface);
@@ -433,30 +457,41 @@ class ArrowFlowGame extends FlameGame {
     _isGuidePaused = paused;
   }
 
+  void suppressTipsForNextLoad() {
+    _suppressTipsOnce = true;
+  }
+
+  Future<void> markAllMechanicsSeen() async {
+    await storage.markMechanicSeen('key_lock');
+    await storage.markMechanicSeen('pivot');
+    await storage.markMechanicSeen('deflector');
+    await storage.markMechanicSeen('twin');
+  }
+
   void dismissMechanicTip(String mechanicKey) {
     unawaited(storage.markMechanicSeen(mechanicKey));
-    _pendingMechanicQueue.remove(mechanicKey);
-    if (_pendingMechanicQueue.isNotEmpty) {
-      pendingMechanicTipNotifier.value = _pendingMechanicQueue.first;
-    } else {
-      pendingMechanicTipNotifier.value = null;
-      _isGuidePaused = false;
-    }
+    _pendingMechanicQueue.clear();
+    pendingMechanicTipNotifier.value = null;
+    _isGuidePaused = false;
   }
 
   void _checkFirstEncounterMechanics(LevelData level) {
+    if (_suppressTipsOnce) {
+      _suppressTipsOnce = false;
+      _pendingMechanicQueue.clear();
+      pendingMechanicTipNotifier.value = null;
+      return;
+    }
+
     final seen = storage.seenMechanics;
     _pendingMechanicQueue.clear();
     if (level.hasKeyLock && !seen.contains('key_lock')) {
       _pendingMechanicQueue.add('key_lock');
-    }
-    if (level.hasPivots && !seen.contains('pivot')) {
+    } else if (level.hasPivots && !seen.contains('pivot')) {
       _pendingMechanicQueue.add('pivot');
-    }
-    if (level.hasDeflectors && !seen.contains('deflector')) {
+    } else if (level.hasDeflectors && !seen.contains('deflector')) {
       _pendingMechanicQueue.add('deflector');
-    }
-    if (level.hasTwins && !seen.contains('twin')) {
+    } else if (level.hasTwins && !seen.contains('twin')) {
       _pendingMechanicQueue.add('twin');
     }
 
@@ -520,6 +555,7 @@ class ArrowFlowGame extends FlameGame {
     final suggestion = _engine!.findBestHint();
     if (suggestion == null) return;
 
+    _hintsUsed += 1;
     _clearHintHighlight();
     _activeHint = suggestion;
     final comp = _arrowComponents[suggestion.arrow.id];
@@ -646,6 +682,10 @@ class ArrowFlowGame extends FlameGame {
     _lives = maxLives;
     _combo = 0;
     _maxCombo = 0;
+    _mistakesMade = 0;
+    _hintsUsed = 0;
+    _earnedStars = 0;
+    _isNewBestStars = false;
     feedback.resetCombo();
     _activeHint = null;
     _isDeadlocked = false;
@@ -876,6 +916,7 @@ class ArrowFlowGame extends FlameGame {
 
       case TapOutcomeKind.blocked:
         _combo = 0;
+        _mistakesMade += 1;
         _lives = math.max(0, _lives - 1);
         comp.playBlockedAnimation();
         if (result.twinPartner != null) {
@@ -907,6 +948,20 @@ class ArrowFlowGame extends FlameGame {
 
     // Award a crisp level bonus for remaining lives.
     _score += _lives * 25;
+    _earnedStars = StarRating.calculate(
+      mistakesMade: _mistakesMade,
+      hintsUsed: _hintsUsed,
+    );
+    final previousBest = storage.getLevelStars(_levelNumber);
+    _isNewBestStars = _earnedStars > previousBest;
+    if (_isNewBestStars) {
+      final updated = Map<int, int>.from(_cachedLevelStars);
+      updated[_levelNumber] = _earnedStars;
+      _cachedLevelStars = Map.unmodifiable(updated);
+      _recomputeStarAggregates();
+    }
+    unawaited(storage.saveLevelStars(_levelNumber, _earnedStars));
+
     if (_mode == GameMode.blitz) {
       unawaited(storage.setBestBlitzScore(_score));
     }
@@ -1043,6 +1098,22 @@ class ArrowFlowGame extends FlameGame {
     );
   }
 
+  void _syncStarStatsFromStorage() {
+    _cachedLevelStars = Map.unmodifiable(storage.levelStars);
+    _recomputeStarAggregates();
+  }
+
+  void _recomputeStarAggregates() {
+    var total = 0;
+    var perfect = 0;
+    for (final stars in _cachedLevelStars.values) {
+      total += stars;
+      if (stars >= StarRating.maxStars) perfect += 1;
+    }
+    _cachedTotalStars = total;
+    _cachedPerfectLevelsCount = perfect;
+  }
+
   void _publishSnapshot() {
     hudNotifier.value = _buildSnapshot();
   }
@@ -1080,6 +1151,13 @@ class ArrowFlowGame extends FlameGame {
       gameOverReason: _gameOverReason,
       statusBanner: _statusBanner,
       bonusTimePulse: _bonusTimePulse,
+      mistakesMade: _mistakesMade,
+      hintsUsed: _hintsUsed,
+      earnedStars: _earnedStars,
+      isNewBestStars: _isNewBestStars,
+      levelStars: _cachedLevelStars,
+      totalStars: _cachedTotalStars,
+      perfectLevelsCount: _cachedPerfectLevelsCount,
     );
   }
 }

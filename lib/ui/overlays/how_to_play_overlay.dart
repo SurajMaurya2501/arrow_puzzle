@@ -75,13 +75,15 @@ int? _slideIndexForMechanic(String mechanicKey) {
 }
 
 /// Presents the full 5-slide animated "How to Play" carousel modal.
-Future<void> showHowToPlayCarousel({
+/// Returns `true` if the user completed the carousel via the final button,
+/// or `false` if they skipped or dismissed it.
+Future<bool> showHowToPlayCarousel({
   required BuildContext context,
   required ArrowPalette palette,
   int initialPage = 0,
   String finalButtonLabel = "Let's Play",
-}) {
-  return showGeneralDialog<void>(
+}) async {
+  final result = await showGeneralDialog<bool>(
     context: context,
     barrierDismissible: true,
     barrierLabel: 'Dismiss How to Play',
@@ -92,7 +94,8 @@ Future<void> showHowToPlayCarousel({
         palette: palette,
         initialPage: initialPage.clamp(0, _kGuideSlides.length - 1),
         finalButtonLabel: finalButtonLabel,
-        onClose: () => Navigator.of(ctx).pop(),
+        onClose: ({bool completed = false}) =>
+            Navigator.of(ctx).pop(completed),
       );
     },
     transitionBuilder: (ctx, animation, secondaryAnimation, child) {
@@ -110,6 +113,7 @@ Future<void> showHowToPlayCarousel({
       );
     },
   );
+  return result ?? false;
 }
 
 /// Presents a single contextual mechanic card modal with a "Got it" button.
@@ -131,7 +135,7 @@ Future<void> showMechanicTipModal({
       return HowToPlayOverlay(
         palette: palette,
         singleMechanicKey: mechanicKey,
-        onClose: () => Navigator.of(ctx).pop(),
+        onClose: ({bool completed = false}) => Navigator.of(ctx).pop(),
       );
     },
     transitionBuilder: (ctx, animation, secondaryAnimation, child) {
@@ -158,7 +162,7 @@ class HowToPlayOverlay extends StatefulWidget {
   final int initialPage;
   final String? singleMechanicKey;
   final String finalButtonLabel;
-  final VoidCallback onClose;
+  final void Function({bool completed}) onClose;
 
   const HowToPlayOverlay({
     super.key,
@@ -477,7 +481,7 @@ class _HowToPlayOverlayState extends State<HowToPlayOverlay> {
                   onPressed: () {
                     if (isLast) {
                       HapticFeedback.lightImpact();
-                      widget.onClose();
+                      widget.onClose(completed: true);
                     } else {
                       _goToPage(_currentPage + 1);
                     }

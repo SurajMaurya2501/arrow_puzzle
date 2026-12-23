@@ -278,6 +278,21 @@ class FeedbackService {
     }
   }
 
+  /// Tiny ascending pentatonic chime + light haptic tick when an earned star
+  /// pops into gold on the Win overlay.
+  Future<void> playStarPop(int starIndex) async {
+    const starNoteIndices = [2, 4, 7]; // E4, A4, E5
+    final noteIdx = starNoteIndices[starIndex.clamp(0, starNoteIndices.length - 1)];
+    if (soundEnabled) {
+      final asset = pentatonicAssets[noteIdx];
+      final vol = (0.44 + starIndex * 0.10).clamp(0.40, 0.72);
+      unawaited(_tryPlay(asset, volume: vol));
+    }
+    if (hapticsEnabled) {
+      unawaited(_safeHaptic(HapticFeedback.lightImpact));
+    }
+  }
+
   /// Subtle cue when undoing a move (also resets Flow Combo scale index).
   Future<void> playUndo() async {
     resetCombo();

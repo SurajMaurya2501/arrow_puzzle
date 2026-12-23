@@ -36,6 +36,7 @@ class _HomeOverlayState extends State<HomeOverlay>
   late final AnimationController _exitController;
 
   bool _isExiting = false;
+  bool _isGuideOpen = false;
   bool _ctaPressed = false;
   Duration _lastTick = Duration.zero;
   double _elapsedSeconds = 0.0;
@@ -89,27 +90,44 @@ class _HomeOverlayState extends State<HomeOverlay>
   }
 
   Future<void> _openGuide() async {
-    await HapticFeedback.selectionClick();
-    if (!mounted) return;
-    await showHowToPlayCarousel(
-      context: context,
-      palette: widget.game.palette,
-      finalButtonLabel: 'Got it',
-    );
-  }
-
-  Future<void> _launchGame({GameMode? mode, int? levelOverride}) async {
-    if (_isExiting) return;
-
-    if (!widget.game.storage.hasSeenGuide) {
-      await widget.game.storage.setHasSeenGuide(true);
+    if (_isGuideOpen || _isExiting) return;
+    _isGuideOpen = true;
+    try {
+      await HapticFeedback.selectionClick();
       if (!mounted) return;
       await showHowToPlayCarousel(
         context: context,
         palette: widget.game.palette,
-        finalButtonLabel: "Let's Play",
+        finalButtonLabel: 'Got it',
       );
+    } finally {
+      _isGuideOpen = false;
+    }
+  }
+
+  Future<void> _launchGame({GameMode? mode, int? levelOverride}) async {
+    if (_isExiting || _isGuideOpen) return;
+
+    if (!widget.game.storage.hasSeenGuide) {
+      _isGuideOpen = true;
+      bool completed = false;
+      try {
+        await widget.game.storage.setHasSeenGuide(true);
+        if (!mounted) return;
+        completed = await showHowToPlayCarousel(
+          context: context,
+          palette: widget.game.palette,
+          finalButtonLabel: "Let's Play",
+        );
+      } finally {
+        _isGuideOpen = false;
+      }
       if (!mounted) return;
+      if (completed) {
+        await widget.game.markAllMechanicsSeen();
+      } else {
+        widget.game.suppressTipsForNextLoad();
+      }
     }
 
     _isExiting = true;
@@ -133,6 +151,9 @@ class _HomeOverlayState extends State<HomeOverlay>
         palette: ArrowPalette.obsidianFlow,
         currentLevel: hud.levelNumber,
         maxUnlockedLevel: hud.maxUnlockedLevel,
+        levelStars: hud.levelStars,
+        totalStars: hud.totalStars,
+        perfectLevelsCount: hud.perfectLevelsCount,
         onSelectLevel: (lvl) {
           Navigator.of(ctx).pop();
           _launchGame(mode: hud.mode, levelOverride: lvl);
@@ -797,18 +818,25 @@ class _LevelSelectSheet extends StatelessWidget {
   final ArrowPalette palette;
   final int currentLevel;
   final int maxUnlockedLevel;
+  final Map<int, int> levelStars;
+  final int totalStars;
+  final int perfectLevelsCount;
   final ValueChanged<int> onSelectLevel;
 
   const _LevelSelectSheet({
     required this.palette,
     required this.currentLevel,
     required this.maxUnlockedLevel,
+    required this.levelStars,
+    required this.totalStars,
+    required this.perfectLevelsCount,
     required this.onSelectLevel,
   });
 
   @override
   Widget build(BuildContext context) {
     final totalShown = math.max(15, ((maxUnlockedLevel + 4) ~/ 5) * 5);
+    final totalPossibleStars = totalShown * 3;
 
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
@@ -861,7 +889,53 @@ class _LevelSelectSheet extends StatelessWidget {
                 ),
               ],
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 10),
+            // Compact mastery summary bar
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: palette.surfaceElevated,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: palette.boardBorder),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.star_rounded,
+                        size: 16,
+                        color: palette.starGold,
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        '$totalStars / $totalPossibleStars',
+                        style: TextStyle(
+                          color: palette.ink,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ),
+                  Text(
+                    'Perfect: $perfectLevelsCount',
+                    style: TextStyle(
+                      color: perfectLevelsCount > 0
+                          ? palette.starGold
+                          : palette.inkMuted,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
             ConstrainedBox(
               constraints: const BoxConstraints(maxHeight: 280),
               child: GridView.builder(
@@ -871,15 +945,37 @@ class _LevelSelectSheet extends StatelessWidget {
                   crossAxisCount: 5,
                   mainAxisSpacing: 10,
                   crossAxisSpacing: 10,
+                  childAspectRatio: 0.90,
                 ),
                 itemBuilder: (context, index) {
                   final lvl = index + 1;
                   final unlocked = lvl <= maxUnlockedLevel;
                   final isCurrent = lvl == currentLevel;
+                  final stars = levelStars[lvl] ?? 0;
+                  final isPerfect = stars >= 3;
+
+                  final bgColor = isCurrent
+                      ? palette.accentSoft
+                      : (isPerfect
+                          ? palette.starGold.withValues(
+                              alpha: palette.isDark ? 0.12 : 0.10,
+                            )
+                          : (unlocked
+                              ? palette.surfaceElevated
+                              : Colors.transparent));
+
+                  final borderColor = isPerfect
+                      ? palette.starGold.withValues(alpha: 0.72)
+                      : (isCurrent
+                          ? palette.accent
+                          : (unlocked
+                              ? palette.boardBorder
+                              : palette.boardBorder.withValues(alpha: 0.45)));
+
+                  final borderWidth = (isCurrent || isPerfect) ? 1.6 : 1.0;
+
                   return Material(
-                    color: isCurrent
-                        ? palette.accentSoft
-                        : (unlocked ? palette.surfaceElevated : Colors.transparent),
+                    color: bgColor,
                     borderRadius: BorderRadius.circular(14),
                     child: InkWell(
                       onTap: unlocked ? () => onSelectLevel(lvl) : null,
@@ -888,33 +984,55 @@ class _LevelSelectSheet extends StatelessWidget {
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(14),
                           border: Border.all(
-                            color: isCurrent
-                                ? palette.accent
-                                : (unlocked
-                                    ? palette.boardBorder
-                                    : palette.boardBorder.withValues(alpha: 0.45)),
-                            width: isCurrent ? 1.8 : 1.0,
+                            color: borderColor,
+                            width: borderWidth,
                           ),
                         ),
                         child: Center(
                           child: unlocked
-                              ? Text(
-                                  '$lvl',
-                                  style: TextStyle(
-                                    color: isCurrent ? palette.accent : palette.ink,
-                                    fontSize: 15,
-                                    fontWeight: isCurrent
-                                        ? FontWeight.w700
-                                        : FontWeight.w600,
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures(),
-                                    ],
-                                  ),
+                              ? Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      '$lvl',
+                                      style: TextStyle(
+                                        color: isCurrent
+                                            ? palette.accent
+                                            : (isPerfect
+                                                ? palette.starGold
+                                                : palette.ink),
+                                        fontSize: 15,
+                                        fontWeight: (isCurrent || isPerfect)
+                                            ? FontWeight.w700
+                                            : FontWeight.w600,
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: List.generate(3, (sIdx) {
+                                        final earned = sIdx < stars;
+                                        return Icon(
+                                          earned
+                                              ? Icons.star_rounded
+                                              : Icons.star_outline_rounded,
+                                          size: 11,
+                                          color: earned
+                                              ? palette.starGold
+                                              : palette.starEmpty,
+                                        );
+                                      }),
+                                    ),
+                                  ],
                                 )
                               : Icon(
                                   Icons.lock_rounded,
                                   size: 14,
-                                  color: palette.inkSubtle.withValues(alpha: 0.55),
+                                  color:
+                                      palette.inkSubtle.withValues(alpha: 0.55),
                                 ),
                         ),
                       ),

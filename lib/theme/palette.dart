@@ -27,6 +27,8 @@ class ArrowPalette {
   final Color success;
   final Color heart;
   final Color heartEmpty;
+  final Color starGold;
+  final Color starEmpty;
   final Color hintGlow;
   final Color shadow;
   final Color deflector;
@@ -58,6 +60,8 @@ class ArrowPalette {
     required this.success,
     required this.heart,
     required this.heartEmpty,
+    required this.starGold,
+    required this.starEmpty,
     required this.hintGlow,
     required this.shadow,
     required this.deflector,
@@ -102,6 +106,11 @@ class ArrowPalette {
     final heartEmpty = isDark
         ? Color.lerp(board, const Color(0xFFFFFFFF), 0.14)!
         : Color.lerp(bg, ink, 0.15)!;
+    final starGold =
+        isDark ? const Color(0xFFF5B942) : const Color(0xFFD99A1E);
+    final starEmpty = isDark
+        ? Color.lerp(board, const Color(0xFFFFFFFF), 0.18)!
+        : Color.lerp(bg, ink, 0.22)!;
 
     return ArrowPalette(
       theme: theme,
@@ -126,6 +135,8 @@ class ArrowPalette {
       success: successColor,
       heart: heartColor,
       heartEmpty: heartEmpty,
+      starGold: starGold,
+      starEmpty: starEmpty,
       hintGlow: accent,
       shadow: isDark
           ? const Color(0x45000000)

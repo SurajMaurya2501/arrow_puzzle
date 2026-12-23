@@ -1,21 +1,91 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../game/arrow_flow_game.dart';
 import '../game/logic/arrow_model.dart';
+import '../game/logic/star_rating.dart';
 import '../theme/palette.dart';
 
-/// Minimalist sheet shown when the player clears a level.
-class WinOverlay extends StatelessWidget {
+/// Minimalist celebration sheet shown when the player clears a level.
+class WinOverlay extends StatefulWidget {
   final ArrowFlowGame game;
 
   const WinOverlay({super.key, required this.game});
 
   @override
+  State<WinOverlay> createState() => _WinOverlayState();
+}
+
+class _WinOverlayState extends State<WinOverlay> with TickerProviderStateMixin {
+  static const int _starCount = StarRating.maxStars;
+  static const Duration _staggerDelay = Duration(milliseconds: 180);
+  static const Duration _popDuration = Duration(milliseconds: 420);
+
+  late final List<AnimationController> _starControllers;
+  late final List<Animation<double>> _starScales;
+  final List<Timer> _starTimers = [];
+  late final int _earnedStars;
+
+  @override
+  void initState() {
+    super.initState();
+    _earnedStars = widget.game.hudNotifier.value.earnedStars
+        .clamp(StarRating.minStars, StarRating.maxStars);
+
+    _starControllers = List.generate(
+      _starCount,
+      (_) => AnimationController(vsync: this, duration: _popDuration),
+    );
+
+    _starScales = _starControllers.map((controller) {
+      return TweenSequence<double>([
+        TweenSequenceItem(
+          tween: Tween<double>(begin: 0.0, end: 1.15)
+              .chain(CurveTween(curve: Curves.easeOutBack)),
+          weight: 68,
+        ),
+        TweenSequenceItem(
+          tween: Tween<double>(begin: 1.15, end: 1.0)
+              .chain(CurveTween(curve: Curves.easeOutCubic)),
+          weight: 32,
+        ),
+      ]).animate(controller);
+    }).toList();
+
+    for (var i = 0; i < _starCount; i++) {
+      final index = i;
+      final timer = Timer(_staggerDelay * index, () {
+        if (!mounted) return;
+        _starControllers[index].forward();
+        if (index < _earnedStars) {
+          unawaited(widget.game.feedback.playStarPop(index));
+        }
+      });
+      _starTimers.add(timer);
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final timer in _starTimers) {
+      timer.cancel();
+    }
+    _starTimers.clear();
+    for (final controller in _starControllers) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<HudSnapshot>(
-      valueListenable: game.hudNotifier,
+      valueListenable: widget.game.hudNotifier,
       builder: (context, hud, _) {
         final palette = hud.palette;
+        final earnedStars =
+            hud.earnedStars.clamp(StarRating.minStars, StarRating.maxStars);
         final unlockedSageNow = hud.levelNumber == 4;
 
         return ColoredBox(
@@ -41,20 +111,60 @@ class WinOverlay extends StatelessWidget {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Container(
-                      width: 52,
-                      height: 52,
-                      decoration: BoxDecoration(
-                        color: palette.accentSoft,
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(
-                        Icons.check_rounded,
-                        size: 28,
-                        color: palette.accent,
-                      ),
+                    // 3 crisp animated vector stars
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: List.generate(_starCount, (index) {
+                        final isEarned = index < earnedStars;
+                        final isCenter = index == 1;
+                        return Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: isCenter ? 10 : 4,
+                          ),
+                          child: Transform.translate(
+                            offset: Offset(0, isCenter ? -6 : 0),
+                            child: ScaleTransition(
+                              scale: _starScales[index],
+                              child: _StarGlyph(
+                                palette: palette,
+                                filled: isEarned,
+                                size: isCenter ? 52 : 42,
+                              ),
+                            ),
+                          ),
+                        );
+                      }),
                     ),
-                    const SizedBox(height: 14),
+
+                    if (hud.isNewBestStars) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: palette.starGold.withValues(
+                            alpha: palette.isDark ? 0.20 : 0.16,
+                          ),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: palette.starGold.withValues(alpha: 0.55),
+                          ),
+                        ),
+                        child: Text(
+                          'New Best!',
+                          style: TextStyle(
+                            color: palette.starGold,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.3,
+                          ),
+                        ),
+                      ),
+                    ],
+
+                    const SizedBox(height: 12),
                     Text(
                       'Level ${hud.levelNumber} Cleared',
                       style: TextStyle(
@@ -66,10 +176,16 @@ class WinOverlay extends StatelessWidget {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      hud.levelTitle ?? 'Smooth flow.',
+                      StarRating.breakdownMessage(earnedStars),
+                      textAlign: TextAlign.center,
                       style: TextStyle(
-                        color: palette.inkMuted,
+                        color: earnedStars == 3
+                            ? palette.starGold
+                            : palette.inkMuted,
                         fontSize: 14,
+                        fontWeight: earnedStars == 3
+                            ? FontWeight.w600
+                            : FontWeight.w500,
                       ),
                     ),
                     const SizedBox(height: 22),
@@ -95,10 +211,12 @@ class WinOverlay extends StatelessWidget {
                         Expanded(
                           child: _WinStat(
                             palette: palette,
-                            label: hud.mode == GameMode.blitz ? 'BEST' : 'HEARTS',
+                            label: hud.mode == GameMode.blitz
+                                ? 'BEST'
+                                : 'MISTAKES',
                             value: hud.mode == GameMode.blitz
                                 ? '${hud.bestBlitzScore}'
-                                : '${hud.lives}/${hud.maxLives}',
+                                : '${hud.mistakesMade}',
                           ),
                         ),
                       ],
@@ -145,7 +263,7 @@ class WinOverlay extends StatelessWidget {
                       width: double.infinity,
                       height: 52,
                       child: FilledButton(
-                        onPressed: game.nextLevel,
+                        onPressed: widget.game.nextLevel,
                         style: FilledButton.styleFrom(
                           backgroundColor: palette.ink,
                           foregroundColor: palette.background,
@@ -170,27 +288,64 @@ class WinOverlay extends StatelessWidget {
                         ),
                       ),
                     ),
-                    const SizedBox(height: 8),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        TextButton(
-                          onPressed: game.restartLevel,
-                          style: TextButton.styleFrom(
-                            foregroundColor: palette.inkMuted,
+                    if (earnedStars < 3) ...[
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 44,
+                        child: OutlinedButton.icon(
+                          onPressed: widget.game.restartLevel,
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: palette.starGold,
+                            side: BorderSide(
+                              color: palette.starGold.withValues(alpha: 0.55),
+                              width: 1.3,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
                           ),
-                          child: const Text('Replay'),
-                        ),
-                        const SizedBox(width: 8),
-                        TextButton(
-                          onPressed: game.returnToHome,
-                          style: TextButton.styleFrom(
-                            foregroundColor: palette.inkMuted,
+                          icon: const Icon(Icons.star_rounded, size: 18),
+                          label: const Text(
+                            'Replay for 3★',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
-                          child: const Text('Home'),
                         ),
-                      ],
-                    ),
+                      ),
+                      const SizedBox(height: 4),
+                      TextButton(
+                        onPressed: widget.game.returnToHome,
+                        style: TextButton.styleFrom(
+                          foregroundColor: palette.inkMuted,
+                        ),
+                        child: const Text('Home'),
+                      ),
+                    ] else ...[
+                      const SizedBox(height: 8),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          TextButton(
+                            onPressed: widget.game.restartLevel,
+                            style: TextButton.styleFrom(
+                              foregroundColor: palette.inkMuted,
+                            ),
+                            child: const Text('Replay'),
+                          ),
+                          const SizedBox(width: 8),
+                          TextButton(
+                            onPressed: widget.game.returnToHome,
+                            style: TextButton.styleFrom(
+                              foregroundColor: palette.inkMuted,
+                            ),
+                            child: const Text('Home'),
+                          ),
+                        ],
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -198,6 +353,49 @@ class WinOverlay extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+class _StarGlyph extends StatelessWidget {
+  final ArrowPalette palette;
+  final bool filled;
+  final double size;
+
+  const _StarGlyph({
+    required this.palette,
+    required this.filled,
+    required this.size,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        if (filled)
+          Container(
+            width: size * 0.62,
+            height: size * 0.62,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(
+                  color: palette.starGold.withValues(
+                    alpha: palette.isDark ? 0.34 : 0.24,
+                  ),
+                  blurRadius: 16,
+                  spreadRadius: 2,
+                ),
+              ],
+            ),
+          ),
+        Icon(
+          filled ? Icons.star_rounded : Icons.star_outline_rounded,
+          size: size,
+          color: filled ? palette.starGold : palette.starEmpty,
+        ),
+      ],
     );
   }
 }
@@ -239,6 +437,7 @@ class _WinStat extends StatelessWidget {
               color: palette.ink,
               fontSize: 18,
               fontWeight: FontWeight.w700,
+              fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
         ],
