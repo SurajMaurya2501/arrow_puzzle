@@ -1,18 +1,80 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../game/arrow_flow_game.dart';
 import '../game/logic/arrow_model.dart';
 import '../theme/palette.dart';
+import 'overlays/how_to_play_overlay.dart';
 import 'widgets/theme_picker_sheet.dart';
 
 /// Thin reactive HUD overlay rendered above the live Flame Canvas.
-class HudOverlay extends StatelessWidget {
+class HudOverlay extends StatefulWidget {
   final ArrowFlowGame game;
 
   const HudOverlay({super.key, required this.game});
 
   @override
+  State<HudOverlay> createState() => _HudOverlayState();
+}
+
+class _HudOverlayState extends State<HudOverlay> {
+  bool _isModalShowing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.game.pendingMechanicTipNotifier.addListener(_onPendingMechanicTip);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _onPendingMechanicTip();
+    });
+  }
+
+  @override
+  void dispose() {
+    widget.game.pendingMechanicTipNotifier.removeListener(_onPendingMechanicTip);
+    super.dispose();
+  }
+
+  void _onPendingMechanicTip() {
+    final key = widget.game.pendingMechanicTipNotifier.value;
+    if (key == null || _isModalShowing || !mounted) return;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted || _isModalShowing) return;
+      final activeKey = widget.game.pendingMechanicTipNotifier.value;
+      if (activeKey == null) return;
+
+      _isModalShowing = true;
+      await showMechanicTipModal(
+        context: context,
+        palette: widget.game.palette,
+        mechanicKey: activeKey,
+      );
+      _isModalShowing = false;
+      if (!mounted) return;
+      widget.game.dismissMechanicTip(activeKey);
+    });
+  }
+
+  Future<void> _openGuide() async {
+    if (_isModalShowing || !mounted) return;
+    HapticFeedback.selectionClick();
+    _isModalShowing = true;
+    widget.game.setGuidePaused(true);
+    await showHowToPlayCarousel(
+      context: context,
+      palette: widget.game.palette,
+      finalButtonLabel: 'Got it',
+    );
+    _isModalShowing = false;
+    if (mounted && widget.game.pendingMechanicTipNotifier.value == null) {
+      widget.game.setGuidePaused(false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final game = widget.game;
     return ValueListenableBuilder<HudSnapshot>(
       valueListenable: game.hudNotifier,
       builder: (context, hud, _) {
@@ -99,6 +161,13 @@ class HudOverlay extends StatelessWidget {
                             palette: palette,
                             lives: hud.lives,
                             maxLives: hud.maxLives,
+                          ),
+                          const SizedBox(width: 6),
+                          _CircleAction(
+                            palette: palette,
+                            icon: Icons.help_outline_rounded,
+                            tooltip: 'How to Play',
+                            onTap: _openGuide,
                           ),
                         ],
                       ),

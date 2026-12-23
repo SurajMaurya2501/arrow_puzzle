@@ -12,6 +12,8 @@ class StorageService {
   static const _kSelectedTheme = 'af_selected_theme';
   static const _kSoundEnabled = 'af_sound_enabled';
   static const _kHapticsEnabled = 'af_haptics_enabled';
+  static const _kHasSeenGuide = 'af_has_seen_guide';
+  static const _kSeenMechanics = 'af_seen_mechanics';
 
   SharedPreferences? _prefs;
 
@@ -44,6 +46,22 @@ class StorageService {
 
   bool get soundEnabled => _prefs?.getBool(_kSoundEnabled) ?? true;
   bool get hapticsEnabled => _prefs?.getBool(_kHapticsEnabled) ?? true;
+  bool get hasSeenGuide => _prefs?.getBool(_kHasSeenGuide) ?? false;
+
+  Set<String> get seenMechanics {
+    final stored = _prefs?.getStringList(_kSeenMechanics);
+    if (stored == null || stored.isEmpty) return <String>{};
+    return stored.toSet();
+  }
+
+  Future<void> setHasSeenGuide(bool value) async {
+    await _prefs?.setBool(_kHasSeenGuide, value);
+  }
+
+  Future<void> markMechanicSeen(String mechanicKey) async {
+    final updated = seenMechanics..add(mechanicKey);
+    await _prefs?.setStringList(_kSeenMechanics, updated.toList());
+  }
 
   Future<void> setCurrentLevel(int level) async {
     await _prefs?.setInt(_kCurrentLevel, level);

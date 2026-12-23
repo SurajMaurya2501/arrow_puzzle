@@ -283,7 +283,9 @@ class ArrowFlowGame extends FlameGame {
   bool _isPlaying = false;
   bool _isOnHome = true;
   bool _isTransitioning = false;
+  bool _isGuidePaused = false;
   bool _isDeadlocked = false;
+  final List<String> _pendingMechanicQueue = [];
   String? _gameOverReason;
   HintSuggestion? _activeHint;
   String? _statusBanner;
@@ -302,6 +304,11 @@ class ArrowFlowGame extends FlameGame {
 
   /// Reactive active theme ID consumed by the Theme Picker sheet.
   late final ValueNotifier<String> themeIdNotifier;
+
+  /// Reactive pending contextual mechanic tip key (`'key_lock'`, `'pivot'`,
+  /// `'deflector'`, `'twin'`) shown once on first encounter.
+  final ValueNotifier<String?> pendingMechanicTipNotifier =
+      ValueNotifier<String?>(null);
 
   ArrowFlowGame({
     LevelGenerator? levelGenerator,
@@ -384,7 +391,10 @@ class ArrowFlowGame extends FlameGame {
       }
     }
 
-    if (_isPlaying && !_isTransitioning && _mode == GameMode.blitz) {
+    if (_isPlaying &&
+        !_isTransitioning &&
+        !_isGuidePaused &&
+        _mode == GameMode.blitz) {
       _blitzSecondsLeft = math.max(0.0, _blitzSecondsLeft - dt);
       final wholeSec = _blitzSecondsLeft.ceil();
       if (wholeSec != _lastDisplayedSecond) {
@@ -419,10 +429,52 @@ class ArrowFlowGame extends FlameGame {
     _loadLevelInternal(targetLevel, resetScore: true, markPlaying: true);
   }
 
+  void setGuidePaused(bool paused) {
+    _isGuidePaused = paused;
+  }
+
+  void dismissMechanicTip(String mechanicKey) {
+    unawaited(storage.markMechanicSeen(mechanicKey));
+    _pendingMechanicQueue.remove(mechanicKey);
+    if (_pendingMechanicQueue.isNotEmpty) {
+      pendingMechanicTipNotifier.value = _pendingMechanicQueue.first;
+    } else {
+      pendingMechanicTipNotifier.value = null;
+      _isGuidePaused = false;
+    }
+  }
+
+  void _checkFirstEncounterMechanics(LevelData level) {
+    final seen = storage.seenMechanics;
+    _pendingMechanicQueue.clear();
+    if (level.hasKeyLock && !seen.contains('key_lock')) {
+      _pendingMechanicQueue.add('key_lock');
+    }
+    if (level.hasPivots && !seen.contains('pivot')) {
+      _pendingMechanicQueue.add('pivot');
+    }
+    if (level.hasDeflectors && !seen.contains('deflector')) {
+      _pendingMechanicQueue.add('deflector');
+    }
+    if (level.hasTwins && !seen.contains('twin')) {
+      _pendingMechanicQueue.add('twin');
+    }
+
+    if (_pendingMechanicQueue.isNotEmpty) {
+      _isGuidePaused = true;
+      pendingMechanicTipNotifier.value = _pendingMechanicQueue.first;
+    } else {
+      pendingMechanicTipNotifier.value = null;
+    }
+  }
+
   void returnToHome() {
     _isPlaying = false;
     _isOnHome = true;
     _isTransitioning = false;
+    _isGuidePaused = false;
+    _pendingMechanicQueue.clear();
+    pendingMechanicTipNotifier.value = null;
     _activeHint = null;
     overlays.remove(overlayHud);
     overlays.remove(overlayWin);
@@ -650,6 +702,7 @@ class ArrowFlowGame extends FlameGame {
       } else if (levelNumber == 7 && _currentLevel!.hasPivots) {
         _showBanner('Tap Pivot arrows to rotate safely');
       }
+      _checkFirstEncounterMechanics(_currentLevel!);
     }
 
     _publishSnapshot();

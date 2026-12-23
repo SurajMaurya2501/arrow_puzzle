@@ -9,6 +9,7 @@ import '../game/logic/arrow_model.dart';
 import '../theme/app_theme.dart';
 import '../theme/palette.dart';
 import 'home_background_painter.dart';
+import 'overlays/how_to_play_overlay.dart';
 import 'widgets/animated_theme_background.dart';
 import 'widgets/theme_picker_sheet.dart';
 
@@ -87,8 +88,30 @@ class _HomeOverlayState extends State<HomeOverlay>
     super.dispose();
   }
 
+  Future<void> _openGuide() async {
+    await HapticFeedback.selectionClick();
+    if (!mounted) return;
+    await showHowToPlayCarousel(
+      context: context,
+      palette: widget.game.palette,
+      finalButtonLabel: 'Got it',
+    );
+  }
+
   Future<void> _launchGame({GameMode? mode, int? levelOverride}) async {
     if (_isExiting) return;
+
+    if (!widget.game.storage.hasSeenGuide) {
+      await widget.game.storage.setHasSeenGuide(true);
+      if (!mounted) return;
+      await showHowToPlayCarousel(
+        context: context,
+        palette: widget.game.palette,
+        finalButtonLabel: "Let's Play",
+      );
+      if (!mounted) return;
+    }
+
     _isExiting = true;
     await HapticFeedback.lightImpact();
 
@@ -350,6 +373,14 @@ class _HomeOverlayState extends State<HomeOverlay>
                                   tooltip: 'Levels',
                                   active: true,
                                   onTap: () => _openLevelSelect(hud),
+                                ),
+                                const SizedBox(width: 12),
+                                _UtilityIconButton(
+                                  palette: palette,
+                                  icon: Icons.help_outline_rounded,
+                                  tooltip: 'How to Play',
+                                  active: true,
+                                  onTap: _openGuide,
                                 ),
                               ],
                             ),

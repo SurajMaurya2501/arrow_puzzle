@@ -44,8 +44,7 @@ class _ArrowFlowAppState extends State<ArrowFlowApp> {
     return ValueListenableBuilder<HudSnapshot>(
       valueListenable: _game.hudNotifier,
       builder: (context, hud, _) {
-        final palette =
-            hud.isOnHome ? ArrowPalette.obsidianFlow : hud.palette;
+        final palette = hud.isOnHome ? ArrowPalette.obsidianFlow : hud.palette;
         final iconBrightness = palette.isDark
             ? Brightness.light
             : Brightness.dark;
