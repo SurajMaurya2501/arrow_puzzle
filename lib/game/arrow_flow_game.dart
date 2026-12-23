@@ -325,7 +325,9 @@ class ArrowFlowGame extends FlameGame {
     await storage.initialize();
     feedback.soundEnabled = storage.soundEnabled;
     feedback.hapticsEnabled = storage.hapticsEnabled;
-    await feedback.initialize();
+    // Preload audio pools in the background during onLoad so the home screen
+    // appears instantly and all pools are warm before the first tap.
+    unawaited(feedback.initialize());
 
     _palette = ArrowPalette.byId(storage.selectedThemeId);
     _levelNumber = storage.currentLevel;
@@ -338,6 +340,12 @@ class ArrowFlowGame extends FlameGame {
     _loadLevelInternal(_levelNumber, resetScore: true, markPlaying: false);
     overlays.add(overlayHome);
     _publishSnapshot();
+  }
+
+  @override
+  void onRemove() {
+    unawaited(feedback.dispose());
+    super.onRemove();
   }
 
   @override
@@ -574,6 +582,7 @@ class ArrowFlowGame extends FlameGame {
     _lives = maxLives;
     _combo = 0;
     _maxCombo = 0;
+    feedback.resetCombo();
     _activeHint = null;
     _isDeadlocked = false;
     _gameOverReason = null;
@@ -670,7 +679,9 @@ class ArrowFlowGame extends FlameGame {
           _activeHint = null;
         }
 
-        unawaited(feedback.playArrowEscape(combo: _combo));
+        final isTwinEscape =
+            clearedList.length >= 2 || clearedList.any((a) => a.isTwin);
+        unawaited(feedback.playArrowEscape(combo: _combo, isTwin: isTwinEscape));
 
         for (final arrow in clearedList) {
           final arrowComp = _arrowComponents.remove(arrow.id);
@@ -714,6 +725,7 @@ class ArrowFlowGame extends FlameGame {
                 final deflComp = _deflectorComponents[deflId];
                 if (deflComp != null) {
                   deflComp.triggerSparkFlash();
+                  unawaited(feedback.playDeflectorBounce());
                   add(
                     ParticleBurstComponent(
                       origin: deflComp.position,
@@ -739,7 +751,7 @@ class ArrowFlowGame extends FlameGame {
         }
 
         if (result.unlockedIds.isNotEmpty) {
-          unawaited(feedback.playUnlock());
+          unawaited(feedback.playUnlock(delayed: true));
           for (final lockedId in result.unlockedIds) {
             final updated = _engine!.getArrowById(lockedId);
             final lockedComp = _arrowComponents[lockedId];

@@ -43,15 +43,17 @@ class _ArrowFlowAppState extends State<ArrowFlowApp> {
       valueListenable: _game.hudNotifier,
       builder: (context, hud, _) {
         final palette = hud.palette;
-        final iconBrightness =
-            palette.isDark ? Brightness.light : Brightness.dark;
+        final iconBrightness = palette.isDark
+            ? Brightness.light
+            : Brightness.dark;
 
         return AnnotatedRegion<SystemUiOverlayStyle>(
           value: SystemUiOverlayStyle(
             statusBarColor: Colors.transparent,
             statusBarIconBrightness: iconBrightness,
-            statusBarBrightness:
-                palette.isDark ? Brightness.dark : Brightness.light,
+            statusBarBrightness: palette.isDark
+                ? Brightness.dark
+                : Brightness.light,
             systemNavigationBarColor: Colors.transparent,
             systemNavigationBarIconBrightness: iconBrightness,
           ),
