@@ -362,17 +362,54 @@ void main() {
       expect(l6.hasDeflectors, isTrue);
       expect(l7.gridSize, 6);
       expect(l7.hasPivots, isTrue);
+
+      // Levels 1-3 allow 2-4 valid opening moves for onboarding.
+      for (var lvl = 1; lvl <= 3; lvl++) {
+        final metrics = generator.evaluateLevel(generator.generateLevel(lvl));
+        expect(metrics.isSolvable, isTrue);
+        expect(
+          metrics.openingMoves,
+          inInclusiveRange(2, 4),
+          reason: 'Onboarding level $lvl should have 2-4 starting moves',
+        );
+      }
+
+      // Levels 4-7 enforce strict opening bottlenecks, depth >= 3, and
+      // >= 2 mirror/twin traps whenever those mechanics are present.
+      for (var lvl = 4; lvl <= 7; lvl++) {
+        final data = generator.generateLevel(lvl);
+        final metrics = generator.evaluateLevel(data);
+        expect(metrics.isSolvable, isTrue);
+        expect(
+          metrics.openingMoves,
+          inInclusiveRange(1, 2),
+          reason: 'Level $lvl should start with 1-2 escapable moves',
+        );
+        expect(
+          metrics.dependencyDepth,
+          greaterThanOrEqualTo(3),
+          reason: 'Level $lvl should have dependency depth >= 3',
+        );
+        if (data.hasDeflectors || data.hasTwins) {
+          expect(
+            metrics.totalTrapCount,
+            greaterThanOrEqualTo(2),
+            reason: 'Level $lvl should include at least 2 decoy traps',
+          );
+        }
+      }
     });
 
-    test('procedural levels 8-40 are deterministic and 100% solvable', () {
+    test('procedural levels 8-40 enforce quality rules and solvability', () {
       for (var lvl = 8; lvl <= 40; lvl++) {
         final a = generator.generateLevel(lvl);
         final b = generator.generateLevel(lvl);
         expect(a.rows, equals(b.rows));
         expect(a.cols, equals(b.cols));
         expect(a.arrows.length, equals(b.arrows.length));
+        final metrics = generator.evaluateLevel(a);
         expect(
-          BoardEngine.fromLevel(a).isSolvable(),
+          metrics.isSolvable,
           isTrue,
           reason: 'Procedural level $lvl must be solvable',
         );
@@ -391,10 +428,58 @@ void main() {
           isTrue,
           reason: 'Level $lvl should contain Twin arrow pair(s)',
         );
+        expect(
+          metrics.dependencyDepth,
+          greaterThanOrEqualTo(generator.minDependencyDepthForLevel(lvl)),
+          reason: 'Level $lvl must meet minimum dependency depth',
+        );
+        expect(
+          metrics.totalTrapCount,
+          greaterThanOrEqualTo(2),
+          reason: 'Level $lvl must include at least 2 decoy traps',
+        );
+        if (lvl <= 21) {
+          expect(
+            metrics.openingMoves,
+            inInclusiveRange(1, 2),
+            reason: 'Level $lvl should strictly open with 1-2 moves',
+          );
+        } else {
+          expect(
+            metrics.openingMoves,
+            greaterThanOrEqualTo(1),
+            reason: 'Level $lvl must have at least 1 opening move',
+          );
+        }
         if (lvl >= 10) {
           expect(a.rows, greaterThan(a.cols),
               reason: 'Level $lvl should use a taller vertical board');
         }
+      }
+    });
+    test('high levels (50, 100, 200, 500) generate fast and stay solvable', () {
+      for (final lvl in [50, 100, 200, 500]) {
+        final sw = Stopwatch()..start();
+        final data = generator.generateLevel(lvl);
+        sw.stop();
+
+        final metrics = generator.evaluateLevel(data);
+        expect(
+          metrics.isSolvable,
+          isTrue,
+          reason: 'High level $lvl must be solvable',
+        );
+        expect(
+          metrics.openingMoves,
+          greaterThanOrEqualTo(1),
+          reason: 'High level $lvl must have at least 1 opening move',
+        );
+        expect(
+          sw.elapsedMilliseconds,
+          lessThan(2000),
+          reason: 'High level $lvl should generate quickly without stalling UI '
+              '(took ${sw.elapsedMilliseconds}ms)',
+        );
       }
     });
   });

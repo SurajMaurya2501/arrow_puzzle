@@ -134,20 +134,37 @@ class _HudOverlayState extends State<HudOverlay> {
                                   ],
                                 ),
                                 const SizedBox(height: 4),
-                                // Hairline progress indicator
-                                SizedBox(
-                                  width: 120,
-                                  child: ClipRRect(
-                                    borderRadius: BorderRadius.circular(4),
-                                    child: LinearProgressIndicator(
-                                      value: hud.progress,
-                                      minHeight: 3.5,
-                                      backgroundColor: palette.boardBorder,
-                                      valueColor: AlwaysStoppedAnimation(
-                                        palette.accent,
+                                // Hairline progress indicator + subtle level score
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    SizedBox(
+                                      width: 96,
+                                      child: ClipRRect(
+                                        borderRadius: BorderRadius.circular(4),
+                                        child: LinearProgressIndicator(
+                                          value: hud.progress,
+                                          minHeight: 3.5,
+                                          backgroundColor: palette.boardBorder,
+                                          valueColor: AlwaysStoppedAnimation(
+                                            palette.accent,
+                                          ),
+                                        ),
                                       ),
                                     ),
-                                  ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      '${hud.levelScore}',
+                                      style: TextStyle(
+                                        color: palette.inkSubtle,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ],
                             ),

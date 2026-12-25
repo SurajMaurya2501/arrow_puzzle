@@ -9,10 +9,12 @@ import '../game/logic/arrow_model.dart';
 import '../theme/app_theme.dart';
 import '../theme/palette.dart';
 import 'home_background_painter.dart';
+import 'overlays/arrow_shop_overlay.dart';
 import 'overlays/daily_calendar_overlay.dart';
 import 'overlays/how_to_play_overlay.dart';
 import 'overlays/stats_overlay.dart';
 import 'widgets/animated_theme_background.dart';
+import 'widgets/sound_picker_sheet.dart';
 import 'widgets/theme_picker_sheet.dart';
 
 /// Live animated home overlay powered by [HomeBackgroundPainter] inside a
@@ -77,6 +79,13 @@ class _HomeOverlayState extends State<HomeOverlay>
       _elapsedSeconds += dt;
       _timeNotifier.value = _elapsedSeconds;
     })..start();
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      Future<void>.delayed(const Duration(milliseconds: 500), () {
+        if (!mounted) return;
+        widget.game.requestNotificationPermissionOnFirstHomeEntry();
+      });
+    });
   }
 
   @override
@@ -177,6 +186,14 @@ class _HomeOverlayState extends State<HomeOverlay>
     );
   }
 
+  void _openShop() {
+    if (_isExiting || _isGuideOpen) return;
+    showArrowShopOverlay(
+      context: context,
+      game: widget.game,
+    );
+  }
+
   void _openLevelSelect(HudSnapshot hud) {
     HapticFeedback.selectionClick();
     showModalBottomSheet<void>(
@@ -252,7 +269,7 @@ class _HomeOverlayState extends State<HomeOverlay>
                   padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 20),
                   child: Column(
                     children: [
-                      // Minimal top bar: subtle best score whisper + theme dots.
+                      // Minimal top bar: theme dots + sleek coin pill / best whisper.
                       _StaggeredSlot(
                         animation: _staggerFade(0.0, 0.45),
                         child: Row(
@@ -267,32 +284,44 @@ class _HomeOverlayState extends State<HomeOverlay>
                                 widget.game.selectTheme(id);
                               },
                             ),
-                            if (bestValue > 0)
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 6,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: palette.surface.withValues(alpha: 0.72),
-                                  borderRadius: BorderRadius.circular(18),
-                                  border: Border.all(
-                                    color: palette.boardBorder.withValues(alpha: 0.8),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (bestValue > 0) ...[
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 6,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: palette.surface.withValues(alpha: 0.72),
+                                      borderRadius: BorderRadius.circular(18),
+                                      border: Border.all(
+                                        color: palette.boardBorder.withValues(alpha: 0.8),
+                                      ),
+                                    ),
+                                    child: Text(
+                                      'BEST  $bestValue',
+                                      style: TextStyle(
+                                        color: palette.inkMuted,
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w600,
+                                        letterSpacing: 0.6,
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                    ),
                                   ),
+                                  const SizedBox(width: 8),
+                                ],
+                                _CoinPill(
+                                  palette: palette,
+                                  coins: hud.totalCoins,
+                                  onTap: _openShop,
                                 ),
-                                child: Text(
-                                  '${hud.mode == GameMode.blitz ? 'BLITZ BEST' : 'BEST'}  $bestValue',
-                                  style: TextStyle(
-                                    color: palette.inkMuted,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w600,
-                                    letterSpacing: 0.8,
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures(),
-                                    ],
-                                  ),
-                                ),
-                              ),
+                              ],
+                            ),
                           ],
                         ),
                       ),
@@ -410,8 +439,10 @@ class _HomeOverlayState extends State<HomeOverlay>
                               },
                             ),
                             const SizedBox(height: 16),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
+                            Wrap(
+                              alignment: WrapAlignment.center,
+                              spacing: 10,
+                              runSpacing: 10,
                               children: [
                                 _UtilityIconButton(
                                   palette: palette,
@@ -425,7 +456,16 @@ class _HomeOverlayState extends State<HomeOverlay>
                                     widget.game.toggleSound();
                                   },
                                 ),
-                                const SizedBox(width: 12),
+                                _UtilityIconButton(
+                                  palette: palette,
+                                  icon: Icons.music_note_rounded,
+                                  tooltip: 'Exit Sound',
+                                  active: hud.soundEnabled,
+                                  onTap: () => showSoundPickerSheet(
+                                    context: context,
+                                    game: widget.game,
+                                  ),
+                                ),
                                 _UtilityIconButton(
                                   palette: palette,
                                   icon: hud.hapticsEnabled
@@ -438,7 +478,6 @@ class _HomeOverlayState extends State<HomeOverlay>
                                     widget.game.toggleHaptics();
                                   },
                                 ),
-                                const SizedBox(width: 12),
                                 _UtilityIconButton(
                                   palette: palette,
                                   icon: Icons.palette_outlined,
@@ -451,7 +490,13 @@ class _HomeOverlayState extends State<HomeOverlay>
                                     onSelectTheme: widget.game.selectTheme,
                                   ),
                                 ),
-                                const SizedBox(width: 12),
+                                _UtilityIconButton(
+                                  palette: palette,
+                                  icon: Icons.storefront_rounded,
+                                  tooltip: 'Arrow Shop',
+                                  active: true,
+                                  onTap: _openShop,
+                                ),
                                 _UtilityIconButton(
                                   palette: palette,
                                   icon: Icons.grid_view_rounded,
@@ -459,7 +504,6 @@ class _HomeOverlayState extends State<HomeOverlay>
                                   active: true,
                                   onTap: () => _openLevelSelect(hud),
                                 ),
-                                const SizedBox(width: 10),
                                 _UtilityIconButton(
                                   palette: palette,
                                   icon: Icons.emoji_events_outlined,
@@ -467,7 +511,6 @@ class _HomeOverlayState extends State<HomeOverlay>
                                   active: true,
                                   onTap: _openStats,
                                 ),
-                                const SizedBox(width: 10),
                                 _UtilityIconButton(
                                   palette: palette,
                                   icon: Icons.help_outline_rounded,
@@ -477,6 +520,17 @@ class _HomeOverlayState extends State<HomeOverlay>
                                 ),
                               ],
                             ),
+                            if (hud.hasPromptedReminders &&
+                                !hud.notificationsPermitted) ...[
+                              const SizedBox(height: 14),
+                              _EnableNotificationsPill(
+                                palette: palette,
+                                onTap: () {
+                                  HapticFeedback.selectionClick();
+                                  widget.game.enableNotificationsFromHome();
+                                },
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -819,6 +873,57 @@ class _ModeSelector extends StatelessWidget {
   }
 }
 
+class _EnableNotificationsPill extends StatelessWidget {
+  final ArrowPalette palette;
+  final VoidCallback onTap;
+
+  const _EnableNotificationsPill({
+    required this.palette,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(20),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          decoration: BoxDecoration(
+            color: palette.accent.withValues(alpha: palette.isDark ? 0.16 : 0.12),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: palette.accent.withValues(alpha: 0.48),
+              width: 1.2,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.notifications_active_outlined,
+                size: 16,
+                color: palette.accent,
+              ),
+              const SizedBox(width: 7),
+              Text(
+                'Enable Notifications',
+                style: TextStyle(
+                  color: palette.ink,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _DailyPillButton extends StatelessWidget {
   final ArrowPalette palette;
   final bool isCompleted;
@@ -891,6 +996,58 @@ class _DailyPillButton extends StatelessWidget {
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CoinPill extends StatelessWidget {
+  final ArrowPalette palette;
+  final int coins;
+  final VoidCallback onTap;
+
+  const _CoinPill({
+    required this.palette,
+    required this.coins,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(18),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+          decoration: BoxDecoration(
+            color: palette.starGold.withValues(
+              alpha: palette.isDark ? 0.16 : 0.14,
+            ),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: palette.starGold.withValues(alpha: 0.45),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('🪙', style: TextStyle(fontSize: 12.5)),
+              const SizedBox(width: 5),
+              Text(
+                '$coins',
+                style: TextStyle(
+                  color: palette.ink,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.2,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
             ],
           ),
         ),

@@ -6,6 +6,7 @@ import 'package:flame/effects.dart';
 import 'package:flame/events.dart';
 import 'package:flutter/animation.dart' show Curves;
 
+import '../../theme/arrow_skins.dart';
 import '../../theme/palette.dart';
 import '../logic/arrow_model.dart';
 
@@ -17,6 +18,7 @@ typedef ArrowTapHandler = void Function(String arrowId);
 class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
   ArrowEntity entity;
   ArrowPalette palette;
+  ArrowSkin skin;
   final ArrowTapHandler onTapArrow;
 
   Vector2 homePosition;
@@ -49,15 +51,25 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
   Effect? _flashEffect;
   Effect? _pulseEffect;
 
+  // Driven directly in update() instead of ScaleEffect(startDelay: ...) so a
+  // frame-time spike (e.g. during daily puzzle generation) can never skip
+  // apply(1.0) and leave an arrow permanently stuck at scale zero.
+  static const double _entranceDuration = 0.30;
+  final double _entranceDelay;
+  double _entranceElapsed = 0;
+  bool _isEntering = true;
+
   ArrowComponent({
     required this.entity,
     required this.palette,
+    this.skin = ArrowSkin.classicSlate,
     required this.homePosition,
     required this.cellSize,
     required this.onTapArrow,
     required double entranceDelay,
   }) : _visualAngle = entity.direction.angleRadians,
        _targetAngle = entity.direction.angleRadians,
+       _entranceDelay = entranceDelay,
        super(
          position: homePosition.clone(),
          size: Vector2.all(cellSize),
@@ -67,16 +79,6 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
        ) {
     // Initialize HasPaint color with full white so ColorEffect tints cleanly.
     paint = Paint()..color = const Color(0x00000000);
-    add(
-      ScaleEffect.to(
-        Vector2.all(1.0),
-        EffectController(
-          duration: 0.30,
-          startDelay: entranceDelay,
-          curve: Curves.easeOutBack,
-        ),
-      ),
-    );
   }
 
   /// Syncs layout metrics when the viewport resizes.
@@ -98,13 +100,19 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
     palette = newPalette;
   }
 
+  void updateSkin(ArrowSkin newSkin) {
+    skin = newSkin;
+  }
+
   void syncEntity(ArrowEntity updated, {bool animateUnlock = false}) {
     final wasLocked = entity.isLocked;
     final dirChanged = entity.direction != updated.direction;
     entity = updated;
 
     if (dirChanged) {
-      _targetAngle = _visualAngle + _shortestClockwiseDelta(_visualAngle, updated.direction.angleRadians);
+      _targetAngle =
+          _visualAngle +
+          _shortestClockwiseDelta(_visualAngle, updated.direction.angleRadians);
     }
 
     if (animateUnlock && wasLocked && !updated.isLocked) {
@@ -174,6 +182,7 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
   }) {
     isEscaping = true;
     isHinted = false;
+    _isEntering = false;
     priority = 20;
     _trailAlpha = 1.0;
     _escapePathHistory
@@ -211,17 +220,21 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
 
     for (var i = 0; i < waypoints.length; i++) {
       final wp = waypoints[i];
-      final segFrac = totalDist > 0.001 ? distances[i] / totalDist : 1.0 / waypoints.length;
+      final segFrac = totalDist > 0.001
+          ? distances[i] / totalDist
+          : 1.0 / waypoints.length;
       final segDur = math.max(0.055, totalDuration * segFrac);
       final isFirst = i == 0;
       final isLast = i == waypoints.length - 1;
       final curve = !isBounced
           ? Curves.easeInCubic
           : (isFirst
-              ? Curves.easeInQuad
-              : (isLast ? Curves.easeInQuad : Curves.linear));
+                ? Curves.easeInQuad
+                : (isLast ? Curves.easeInQuad : Curves.linear));
 
-      final nextDir = (i + 1 < segmentDirections.length) ? segmentDirections[i + 1] : null;
+      final nextDir = (i + 1 < segmentDirections.length)
+          ? segmentDirections[i + 1]
+          : null;
       final deflId = (i < hitDeflectorIds.length) ? hitDeflectorIds[i] : null;
 
       effects.add(
@@ -234,7 +247,10 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
             }
             if (nextDir != null) {
               _targetAngle = nextDir.angleRadians;
-              _visualAngle = _shortestSnapAngle(_visualAngle, nextDir.angleRadians);
+              _visualAngle = _shortestSnapAngle(
+                _visualAngle,
+                nextDir.angleRadians,
+              );
             }
             if (isLast) {
               onComplete();
@@ -276,17 +292,11 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
         EffectController(duration: 0.045, curve: Curves.easeOut),
       ),
       MoveEffect.to(
-        Vector2(
-          homePosition.x + perpX * shake,
-          homePosition.y + perpY * shake,
-        ),
+        Vector2(homePosition.x + perpX * shake, homePosition.y + perpY * shake),
         EffectController(duration: 0.045),
       ),
       MoveEffect.to(
-        Vector2(
-          homePosition.x - perpX * shake,
-          homePosition.y - perpY * shake,
-        ),
+        Vector2(homePosition.x - perpX * shake, homePosition.y - perpY * shake),
         EffectController(duration: 0.05),
       ),
       MoveEffect.to(
@@ -348,6 +358,7 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
   /// Restores an arrow onto the board during Undo.
   void playRestoreAnimation() {
     isEscaping = false;
+    _isEntering = false;
     position.setFrom(homePosition);
     scale.setValues(0.25, 0.25);
     add(
@@ -368,6 +379,18 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
   void update(double dt) {
     super.update(dt);
     _animTime += dt;
+
+    if (_isEntering) {
+      _entranceElapsed += dt;
+      final activeTime = _entranceElapsed - _entranceDelay;
+      if (activeTime >= _entranceDuration) {
+        scale.setValues(1.0, 1.0);
+        _isEntering = false;
+      } else if (activeTime > 0) {
+        final s = Curves.easeOutBack.transform(activeTime / _entranceDuration);
+        scale.setValues(s, s);
+      }
+    }
 
     // Smoothly interpolate visual angle toward target angle (for pivot turns).
     final diff = _targetAngle - _visualAngle;
@@ -405,7 +428,9 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
     // Subtle hint breathing halo behind the arrow.
     if (isHinted && !isEscaping) {
       final pulse = 0.5 + 0.5 * math.sin(_animTime * 4.8);
-      final haloColor = _hintRequiresRotation ? palette.pivot : palette.hintGlow;
+      final haloColor = _hintRequiresRotation
+          ? palette.pivot
+          : palette.hintGlow;
       _fillPaint.color = haloColor.withValues(alpha: 0.10 + pulse * 0.14);
       canvas.drawCircle(center, cellSize * (0.37 + pulse * 0.06), _fillPaint);
 
@@ -424,13 +449,21 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
       _glowPaint
         ..color = ringColor.withValues(alpha: _unlockPulse * 0.65)
         ..strokeWidth = cellSize * 0.045 * _unlockPulse;
-      canvas.drawCircle(center, cellSize * (0.30 + progress * 0.28), _glowPaint);
+      canvas.drawCircle(
+        center,
+        cellSize * (0.30 + progress * 0.28),
+        _glowPaint,
+      );
     }
 
     // Subtle twin outer ring tint (soft violet/magenta) so linked pairs stand out instantly.
     if (entity.isTwin && !isEscaping) {
       final twinColor = _flashTint.a > 0.05
-          ? Color.lerp(palette.twin, _flashTint.withValues(alpha: 1.0), _flashTint.a.clamp(0.0, 1.0))!
+          ? Color.lerp(
+              palette.twin,
+              _flashTint.withValues(alpha: 1.0),
+              _flashTint.a.clamp(0.0, 1.0),
+            )!
           : palette.twin;
       _glowPaint
         ..color = twinColor.withValues(alpha: 0.42)
@@ -441,7 +474,11 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
     // Resolve base arrow ink color + any active ColorEffect flash tint.
     final baseColor = _baseColor();
     final effectiveColor = _flashTint.a > 0.01
-        ? Color.lerp(baseColor, _flashTint.withValues(alpha: 1.0), _flashTint.a.clamp(0.0, 1.0))!
+        ? Color.lerp(
+            baseColor,
+            _flashTint.withValues(alpha: 1.0),
+            _flashTint.a.clamp(0.0, 1.0),
+          )!
         : baseColor;
 
     // Render bent polyline trail behind escaping arrows (especially visible around mirrors).
@@ -456,14 +493,27 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
       }
       _trailPath.lineTo(half, half);
 
+      final isStandard = entity.type == ArrowType.standard;
+      final trailColor = isStandard
+          ? skin.resolveTrailColor(palette)
+          : effectiveColor;
+      final isNeonComet =
+          isStandard && skin.shapeStyle == ArrowShapeStyle.neonBar;
+
       _strokePaint
-        ..color = effectiveColor.withValues(alpha: 0.28 * _trailAlpha)
-        ..strokeWidth = (cellSize * 0.072).clamp(2.2, 5.2);
+        ..color = trailColor.withValues(
+          alpha: (isNeonComet ? 0.42 : 0.28) * _trailAlpha,
+        )
+        ..strokeWidth =
+            (cellSize * (isNeonComet ? 0.095 : 0.072)).clamp(2.2, 6.2);
       canvas.drawPath(_trailPath, _strokePaint);
 
       _strokePaint
-        ..color = effectiveColor.withValues(alpha: 0.14 * _trailAlpha)
-        ..strokeWidth = (cellSize * 0.14).clamp(4.0, 9.0);
+        ..color = trailColor.withValues(
+          alpha: (isNeonComet ? 0.22 : 0.14) * _trailAlpha,
+        )
+        ..strokeWidth =
+            (cellSize * (isNeonComet ? 0.185 : 0.14)).clamp(4.0, 11.0);
       canvas.drawPath(_trailPath, _strokePaint);
     }
 
@@ -471,35 +521,55 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
     canvas.translate(half, half);
     canvas.rotate(_visualAngle);
 
-    final shaftStart = -cellSize * 0.29;
-    final shaftEnd = cellSize * 0.27;
-    final headBack = cellSize * 0.06;
-    final headSpread = cellSize * 0.20;
-    final strokeW = (cellSize * 0.095).clamp(2.8, 7.2);
-
-    _strokePaint
-      ..color = effectiveColor
-      ..strokeWidth = strokeW;
-
-    if (entity.isLocked) {
-      _strokePaint.color = effectiveColor.withValues(alpha: 0.56);
-    }
-
-    if (entity.type == ArrowType.key) {
-      canvas.drawLine(Offset(shaftStart + cellSize * 0.13, 0), Offset(shaftEnd, 0), _strokePaint);
-      _strokePaint.strokeWidth = strokeW * 0.82;
-      canvas.drawCircle(Offset(shaftStart + cellSize * 0.06, 0), cellSize * 0.075, _strokePaint);
-      _strokePaint.strokeWidth = strokeW;
+    if (entity.type == ArrowType.standard) {
+      drawStandardArrowVector(
+        canvas: canvas,
+        cellSize: cellSize,
+        skin: skin,
+        palette: palette,
+        color: effectiveColor,
+        glowOverride: _flashTint.a > 0.05 ? _flashTint.withValues(alpha: 1.0) : null,
+        opacity: entity.isLocked ? 0.56 : 1.0,
+      );
     } else {
-      canvas.drawLine(Offset(shaftStart, 0), Offset(shaftEnd, 0), _strokePaint);
-    }
+      final shaftStart = -cellSize * 0.29;
+      final shaftEnd = cellSize * 0.27;
+      final headBack = cellSize * 0.06;
+      final headSpread = cellSize * 0.20;
+      final strokeW = (cellSize * 0.095).clamp(2.8, 7.2);
 
-    _arrowPath
-      ..reset()
-      ..moveTo(headBack, -headSpread)
-      ..lineTo(shaftEnd, 0)
-      ..lineTo(headBack, headSpread);
-    canvas.drawPath(_arrowPath, _strokePaint);
+      _strokePaint
+        ..color = effectiveColor
+        ..strokeWidth = strokeW;
+
+      if (entity.isLocked) {
+        _strokePaint.color = effectiveColor.withValues(alpha: 0.56);
+      }
+
+      if (entity.type == ArrowType.key) {
+        canvas.drawLine(
+          Offset(shaftStart + cellSize * 0.13, 0),
+          Offset(shaftEnd, 0),
+          _strokePaint,
+        );
+        _strokePaint.strokeWidth = strokeW * 0.82;
+        canvas.drawCircle(
+          Offset(shaftStart + cellSize * 0.06, 0),
+          cellSize * 0.075,
+          _strokePaint,
+        );
+        _strokePaint.strokeWidth = strokeW;
+      } else {
+        canvas.drawLine(Offset(shaftStart, 0), Offset(shaftEnd, 0), _strokePaint);
+      }
+
+      _arrowPath
+        ..reset()
+        ..moveTo(headBack, -headSpread)
+        ..lineTo(shaftEnd, 0)
+        ..lineTo(headBack, headSpread);
+      canvas.drawPath(_arrowPath, _strokePaint);
+    }
 
     canvas.restore();
 
@@ -612,7 +682,7 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
   Color _baseColor() {
     switch (entity.type) {
       case ArrowType.standard:
-        return palette.ink;
+        return skin.resolvePrimaryColor(palette);
       case ArrowType.key:
       case ArrowType.locked:
         return palette.keyLockColorFor(entity.lockId);

@@ -4,8 +4,10 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../theme/app_theme.dart';
+import '../../theme/arrow_skins.dart';
 import '../logic/arrow_model.dart';
 import '../logic/daily_puzzle_service.dart';
+import 'feedback_service.dart';
 
 /// Lightweight JSON-serializable snapshot of an in-progress board so players
 /// can resume exactly where they left off.
@@ -163,6 +165,7 @@ class StorageService {
   static const _kSelectedTheme = 'af_selected_theme';
   static const _kSoundEnabled = 'af_sound_enabled';
   static const _kHapticsEnabled = 'af_haptics_enabled';
+  static const _kSelectedSoundStyle = 'af_selected_sound_style';
   static const _kHasSeenGuide = 'af_has_seen_guide';
   static const _kSeenMechanics = 'af_seen_mechanics';
   static const _kLevelStars = 'af_level_stars';
@@ -172,6 +175,13 @@ class StorageService {
   static const _kLongestDailyStreak = 'af_longest_daily_streak';
   static const _kTotalArrowsCleared = 'af_total_arrows_cleared';
   static const _kLongestFlowCombo = 'af_longest_flow_combo';
+  static const _kRemindersEnabled = 'af_reminders_enabled';
+  static const _kReminderFrequency = 'af_reminder_frequency';
+  static const _kHasPromptedReminders = 'af_has_prompted_reminders';
+  static const _kTotalCoins = 'af_total_coins';
+  static const _kLevelScore = 'af_level_score';
+  static const _kUnlockedArrowSkins = 'af_unlocked_arrow_skins';
+  static const _kEquippedArrowSkinId = 'af_equipped_arrow_skin_id';
 
   SharedPreferences? _prefs;
 
@@ -204,6 +214,10 @@ class StorageService {
 
   bool get soundEnabled => _prefs?.getBool(_kSoundEnabled) ?? true;
   bool get hapticsEnabled => _prefs?.getBool(_kHapticsEnabled) ?? true;
+  String get selectedSoundStyleId {
+    final stored = _prefs?.getString(_kSelectedSoundStyle);
+    return ArrowSoundStyle.fromId(stored).id;
+  }
   bool get hasSeenGuide => _prefs?.getBool(_kHasSeenGuide) ?? false;
 
   Set<String> get seenMechanics {
@@ -258,6 +272,10 @@ class StorageService {
 
   Future<void> setHapticsEnabled(bool enabled) async {
     await _prefs?.setBool(_kHapticsEnabled, enabled);
+  }
+
+  Future<void> setSelectedSoundStyle(String styleId) async {
+    await _prefs?.setString(_kSelectedSoundStyle, styleId);
   }
 
   /// Returns an unmodifiable copy of saved best star ratings keyed by level number.
@@ -501,5 +519,136 @@ class StorageService {
   Future<void> recordFlowCombo(int combo) async {
     if (combo <= longestFlowCombo) return;
     await _prefs?.setInt(_kLongestFlowCombo, combo);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Daily Reminder Preferences (100% Local / Offline)
+  // ---------------------------------------------------------------------------
+
+  /// Whether daily local reminder notifications are enabled (default `true`
+  /// once permission is granted / user opts in).
+  bool get remindersEnabled => _prefs?.getBool(_kRemindersEnabled) ?? true;
+
+  /// Number of daily reminders per day: `1`, `2`, or `3` (default `3`).
+  int get reminderFrequency =>
+      (_prefs?.getInt(_kReminderFrequency) ?? 3).clamp(1, 3);
+
+  /// Whether the player has already seen the gentle in-app reminder prompt
+  /// (after finishing their first level or toggling in Settings).
+  bool get hasPromptedReminders =>
+      _prefs?.getBool(_kHasPromptedReminders) ?? false;
+
+  Future<void> setRemindersEnabled(bool enabled) async {
+    await _prefs?.setBool(_kRemindersEnabled, enabled);
+  }
+
+  Future<void> setReminderFrequency(int frequency) async {
+    await _prefs?.setInt(_kReminderFrequency, frequency.clamp(1, 3));
+  }
+
+  Future<void> setHasPromptedReminders(bool value) async {
+    await _prefs?.setBool(_kHasPromptedReminders, value);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Economy (Coins & Level Score) and Arrow Skins
+  // ---------------------------------------------------------------------------
+
+  /// Spendable currency earned across gameplay.
+  int get totalCoins {
+    try {
+      final value = _prefs?.getInt(_kTotalCoins) ?? 0;
+      return value < 0 ? 0 : value;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  /// Score earned on the current active level.
+  int get levelScore {
+    try {
+      final value = _prefs?.getInt(_kLevelScore) ?? 0;
+      return value < 0 ? 0 : value;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  Future<void> setTotalCoins(int coins) async {
+    try {
+      await _prefs?.setInt(_kTotalCoins, coins < 0 ? 0 : coins);
+    } catch (_) {}
+  }
+
+  Future<void> addCoins(int amount) async {
+    if (amount <= 0) return;
+    await setTotalCoins(totalCoins + amount);
+  }
+
+  /// Attempts to deduct [amount] coins. Returns `true` on success.
+  Future<bool> spendCoins(int amount) async {
+    if (amount <= 0) return true;
+    final current = totalCoins;
+    if (current < amount) return false;
+    await setTotalCoins(current - amount);
+    return true;
+  }
+
+  Future<void> setLevelScore(int score) async {
+    try {
+      await _prefs?.setInt(_kLevelScore, score < 0 ? 0 : score);
+    } catch (_) {}
+  }
+
+  /// IDs of unlocked basic arrow skins (always includes `classic_slate`).
+  List<String> get unlockedArrowSkins {
+    try {
+      final stored = _prefs?.getStringList(_kUnlockedArrowSkins);
+      final validIds = ArrowSkin.all.map((s) => s.id).toSet();
+      final result = <String>{ArrowSkin.classicSlate.id};
+      if (stored != null) {
+        for (final id in stored) {
+          if (validIds.contains(id)) {
+            result.add(id);
+          }
+        }
+      }
+      return result.toList();
+    } catch (_) {
+      return [ArrowSkin.classicSlate.id];
+    }
+  }
+
+  /// Currently equipped basic arrow skin ID (falls back to `classic_slate`).
+  String get equippedArrowSkinId {
+    try {
+      final stored = _prefs?.getString(_kEquippedArrowSkinId);
+      final resolved = ArrowSkin.byId(stored);
+      if (unlockedArrowSkins.contains(resolved.id)) {
+        return resolved.id;
+      }
+      return ArrowSkin.classicSlate.id;
+    } catch (_) {
+      return ArrowSkin.classicSlate.id;
+    }
+  }
+
+  /// Unlocks [skinId] and persists the updated list.
+  Future<void> unlockArrowSkin(String skinId) async {
+    try {
+      final current = unlockedArrowSkins;
+      if (!current.contains(skinId)) {
+        current.add(skinId);
+        await _prefs?.setStringList(_kUnlockedArrowSkins, current);
+      }
+    } catch (_) {}
+  }
+
+  /// Persists [skinId] as the active equipped basic arrow skin.
+  Future<void> setEquippedArrowSkinId(String skinId) async {
+    try {
+      final resolved = ArrowSkin.byId(skinId);
+      await _prefs?.setString(_kEquippedArrowSkinId, resolved.id);
+    } catch (_) {}
   }
 }

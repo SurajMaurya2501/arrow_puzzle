@@ -26,16 +26,21 @@ class _WinOverlayState extends State<WinOverlay> with TickerProviderStateMixin {
 
   late final List<AnimationController> _starControllers;
   late final List<Animation<double>> _starScales;
+  late final AnimationController _coinController;
+  late final Animation<double> _coinScale;
   final List<Timer> _starTimers = [];
+  Timer? _coinTimer;
   Timer? _toastTimer;
   bool _showCopiedToast = false;
   late final int _earnedStars;
+  late final int _coinsEarned;
 
   @override
   void initState() {
     super.initState();
     _earnedStars = widget.game.hudNotifier.value.earnedStars
         .clamp(StarRating.minStars, StarRating.maxStars);
+    _coinsEarned = widget.game.hudNotifier.value.lastCoinsEarned;
 
     _starControllers = List.generate(
       _starCount,
@@ -57,6 +62,23 @@ class _WinOverlayState extends State<WinOverlay> with TickerProviderStateMixin {
       ]).animate(controller);
     }).toList();
 
+    _coinController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 380),
+    );
+    _coinScale = TweenSequence<double>([
+      TweenSequenceItem(
+        tween: Tween<double>(begin: 0.0, end: 1.12)
+            .chain(CurveTween(curve: Curves.easeOutBack)),
+        weight: 68,
+      ),
+      TweenSequenceItem(
+        tween: Tween<double>(begin: 1.12, end: 1.0)
+            .chain(CurveTween(curve: Curves.easeOutCubic)),
+        weight: 32,
+      ),
+    ]).animate(_coinController);
+
     for (var i = 0; i < _starCount; i++) {
       final index = i;
       final timer = Timer(_staggerDelay * index, () {
@@ -68,11 +90,20 @@ class _WinOverlayState extends State<WinOverlay> with TickerProviderStateMixin {
       });
       _starTimers.add(timer);
     }
+
+    if (_coinsEarned > 0) {
+      _coinTimer = Timer(_staggerDelay * _starCount + const Duration(milliseconds: 60), () {
+        if (!mounted) return;
+        _coinController.forward();
+        unawaited(widget.game.feedback.playCoinTick());
+      });
+    }
   }
 
   @override
   void dispose() {
     _toastTimer?.cancel();
+    _coinTimer?.cancel();
     for (final timer in _starTimers) {
       timer.cancel();
     }
@@ -80,6 +111,7 @@ class _WinOverlayState extends State<WinOverlay> with TickerProviderStateMixin {
     for (final controller in _starControllers) {
       controller.dispose();
     }
+    _coinController.dispose();
     super.dispose();
   }
 
@@ -161,6 +193,47 @@ class _WinOverlayState extends State<WinOverlay> with TickerProviderStateMixin {
                       }),
                     ),
 
+                    if (_coinsEarned > 0) ...[
+                      const SizedBox(height: 10),
+                      ScaleTransition(
+                        scale: _coinScale,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 13,
+                            vertical: 5.5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: palette.starGold.withValues(
+                              alpha: palette.isDark ? 0.18 : 0.14,
+                            ),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: palette.starGold.withValues(alpha: 0.52),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Text('🪙', style: TextStyle(fontSize: 13)),
+                              const SizedBox(width: 5),
+                              Text(
+                                '+$_coinsEarned Coins',
+                                style: TextStyle(
+                                  color: palette.starGold,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.2,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+
                     if (hud.isNewBestStars) ...[
                       const SizedBox(height: 10),
                       Container(
@@ -222,8 +295,8 @@ class _WinOverlayState extends State<WinOverlay> with TickerProviderStateMixin {
                         Expanded(
                           child: _WinStat(
                             palette: palette,
-                            label: 'SCORE',
-                            value: '${hud.score}',
+                            label: 'LEVEL SCORE',
+                            value: '${hud.levelScore}',
                           ),
                         ),
                         const SizedBox(width: 10),

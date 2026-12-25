@@ -4,12 +4,107 @@ import 'dart:math' as math;
 import 'package:flame_audio/flame_audio.dart';
 import 'package:flutter/services.dart';
 
+/// Selectable arrow-escape sound effects backed by preloaded files in
+/// `assets/audio/`.
+enum ArrowSoundStyle {
+  zip(
+    label: 'Fast Zip',
+    subtitle: 'Tight rapid zip',
+    assetFile: 'escape_zip.wav',
+    durationMs: 260,
+    poolSize: 4,
+  ),
+  snap(
+    label: 'Zip + Snap',
+    subtitle: 'Crisp punchy snap',
+    assetFile: 'escape_snap.wav',
+    durationMs: 320,
+    poolSize: 3,
+  ),
+  bubble(
+    label: 'Bubble Bloop',
+    subtitle: 'Soft bubbly pop',
+    assetFile: 'escape_bubble_bloop.wav',
+    durationMs: 230,
+    poolSize: 4,
+  ),
+  laser(
+    label: 'Laser Zoop',
+    subtitle: 'Sleek synth glide',
+    assetFile: 'escape_laser_zoop.wav',
+    durationMs: 240,
+    poolSize: 4,
+  ),
+  whistle(
+    label: 'Whistle Bye',
+    subtitle: 'Playful breezy slide',
+    assetFile: 'escape_whistle_bye.wav',
+    durationMs: 310,
+    poolSize: 3,
+  ),
+  boing(
+    label: 'Boing Pop',
+    subtitle: 'Bouncy cartoon pop',
+    assetFile: 'cartoon_boing_pop.wav',
+    durationMs: 260,
+    poolSize: 3,
+  ),
+  zipZing(
+    label: 'Zip Zing',
+    subtitle: 'Energetic zing',
+    assetFile: 'cartoon_zip_zing.wav',
+    durationMs: 280,
+    poolSize: 3,
+  ),
+  plop(
+    label: 'Plop Shoot',
+    subtitle: 'Light snappy plop',
+    assetFile: 'cartoon_plop_shoot.wav',
+    durationMs: 240,
+    poolSize: 4,
+  ),
+  twang(
+    label: 'Twang Fly',
+    subtitle: 'Springy bow flick',
+    assetFile: 'cartoon_twang_fly.wav',
+    durationMs: 300,
+    poolSize: 3,
+  );
+
+  final String label;
+  final String subtitle;
+  final String assetFile;
+  final int durationMs;
+  final int poolSize;
+
+  const ArrowSoundStyle({
+    required this.label,
+    required this.subtitle,
+    required this.assetFile,
+    required this.durationMs,
+    required this.poolSize,
+  });
+
+  /// Stable persistence key for `shared_preferences`.
+  String get id => name;
+
+  /// Resolves a stored ID back to an [ArrowSoundStyle], defaulting to [zip].
+  static ArrowSoundStyle fromId(String? id) {
+    if (id == null || id.isEmpty) return ArrowSoundStyle.zip;
+    for (final style in values) {
+      if (style.name == id) return style;
+    }
+    return ArrowSoundStyle.zip;
+  }
+}
+
 /// Handles minimalist tactile haptics and zero-lag preloaded `AudioPool` SFX
 /// tied directly to ArrowFlow's Flow Combo, Deflector Mirrors, Twin Arrows,
 /// Keys, and Pivots. Gracefully falls back silently on unsupported devices.
 class FeedbackService {
   bool soundEnabled;
   bool hapticsEnabled;
+  ArrowSoundStyle soundStyle;
 
   bool _initialized = false;
   int _comboScaleIndex = 0;
@@ -19,8 +114,8 @@ class FeedbackService {
   final Map<String, AudioPool> _pools = {};
   final Set<String> _availableAssets = {};
 
-  /// C-major / A-minor pentatonic 8-note scale:
-  /// C4, D4, E4, G4, A4, C5, D5, E5
+  /// C-major / A-minor pentatonic 8-note scale used for celebratory win/star
+  /// chimes (never triggered on standard arrow escapes).
   static const List<String> pentatonicAssets = [
     'sfx_chime_0.wav', // C4
     'sfx_chime_1.wav', // D4
@@ -32,50 +127,27 @@ class FeedbackService {
     'sfx_chime_7.wav', // E5
   ];
 
-  static const _shimmerAsset = 'sfx_shimmer.wav';
-  static const _twinBodyAsset = 'sfx_twin_body.wav';
-  static const _twinFifthAsset = 'sfx_twin_fifth.wav';
-  static const _deflectorAsset = 'sfx_deflector_ting.wav';
-  static const _unlockAsset = 'sfx_unlock.wav';
-  static const _rotateAsset = 'sfx_rotate.wav';
+  static const _mirrorTingAsset = 'mirror_ting.wav';
   static const _blockedAsset = 'sfx_blocked.wav';
   static const _hintAsset = 'sfx_hint.wav';
-  static const _winAsset = 'sfx_win.wav';
 
   /// Pre-computed durations (ms) + tiny buffer so `PlayerMode.lowLatency`
   /// `AudioPool` players recycle cleanly back into the pool after playback.
-  static const Map<String, int> _assetDurationsMs = {
-    'sfx_chime_0.wav': 380,
-    'sfx_chime_1.wav': 380,
-    'sfx_chime_2.wav': 380,
-    'sfx_chime_3.wav': 380,
-    'sfx_chime_4.wav': 380,
-    'sfx_chime_5.wav': 380,
-    'sfx_chime_6.wav': 380,
-    'sfx_chime_7.wav': 380,
-    _shimmerAsset: 460,
-    _twinBodyAsset: 400,
-    _twinFifthAsset: 420,
-    _deflectorAsset: 260,
-    _unlockAsset: 300,
-    _rotateAsset: 130,
+  static final Map<String, int> _assetDurationsMs = {
+    for (final style in ArrowSoundStyle.values) style.assetFile: style.durationMs,
+    for (final note in pentatonicAssets) note: 380,
+    _mirrorTingAsset: 180,
     _blockedAsset: 240,
     _hintAsset: 320,
-    _winAsset: 1000,
   };
 
   /// Assets paired with `maxPlayers` tuned for rapid tapping with zero clipping.
   static final Map<String, int> _poolSizes = {
-    for (final note in pentatonicAssets) note: 3,
-    _shimmerAsset: 2,
-    _twinBodyAsset: 2,
-    _twinFifthAsset: 2,
-    _deflectorAsset: 4,
-    _unlockAsset: 2,
-    _rotateAsset: 3,
+    for (final style in ArrowSoundStyle.values) style.assetFile: style.poolSize,
+    for (final note in pentatonicAssets) note: 2,
+    _mirrorTingAsset: 4,
     _blockedAsset: 2,
     _hintAsset: 2,
-    _winAsset: 1,
   };
 
   static final Set<String> _lowLatencyPools = {};
@@ -86,10 +158,12 @@ class FeedbackService {
   FeedbackService({
     this.soundEnabled = true,
     this.hapticsEnabled = true,
+    this.soundStyle = ArrowSoundStyle.zip,
   });
 
   /// Preloads all audio pools once during `ArrowFlowGame.onLoad()` so the
-  /// first tap and rapid streaks have zero frame drops or startup delay.
+  /// first tap, style switching, and rapid streaks have zero frame drops or
+  /// startup delay.
   Future<void> initialize() async {
     if (_initialized) return;
     _initialized = true;
@@ -145,22 +219,27 @@ class FeedbackService {
     );
   }
 
-  /// Resets the pentatonic melody index back to `C4` (index 0).
+  /// Resets the flow streak index back to 0.
   void resetCombo() {
     _comboScaleIndex = 0;
   }
 
-  /// Plays the pentatonic Flow Combo chime on valid arrow clear.
-  ///
-  /// When [isTwin] is true, layers a deeper warm harmonic body with a
-  /// fifth-above chime staggered by ~40ms and triggers `mediumImpact()`.
-  /// For streaks > 8, clamps cleanly at `E5` and adds a subtle airy shimmer.
+  /// Plays the player's selected [ArrowSoundStyle] consistently on arrow
+  /// escape, with safe volume capping so rapid taps stay crisp and never clip.
   Future<void> playArrowEscape({
     required int combo,
     bool isTwin = false,
+    bool isPivot = false,
+    bool isKeyUnlock = false,
+    bool isFinalArrow = false,
+    bool isCascade = false,
+    bool isDeflectorBoost = false,
   }) async {
     final nowMs = DateTime.now().millisecondsSinceEpoch;
-    final isRapidStreak = _lastEscapeMs > 0 && (nowMs - _lastEscapeMs) < 320;
+    final elapsedSinceLast = nowMs - _lastEscapeMs;
+    final isRapidStreak = _lastEscapeMs > 0 && elapsedSinceLast < 320;
+    // Skip ultra-tight duplicate frame triggers (< 28ms) to avoid clipping.
+    final shouldPlayAudio = soundEnabled && (_lastEscapeMs == 0 || elapsedSinceLast >= 28);
     _lastEscapeMs = nowMs;
 
     final clampedStep = (combo <= 0 ? 0 : combo - 1).clamp(
@@ -169,36 +248,21 @@ class FeedbackService {
     );
     _comboScaleIndex = clampedStep;
 
+    final isBigPayoff = isFinalArrow || combo >= 8 || isDeflectorBoost || isTwin || isKeyUnlock;
+
     // Fire audio FIRST before awaiting haptics so the platform haptic call
-    // never adds latency to the escape chime.
-    if (soundEnabled) {
-      final noteAsset = pentatonicAssets[_comboScaleIndex];
-      final baseVolume = (0.50 + math.min(combo, 8) * 0.045).clamp(0.50, 0.86);
-
-      if (isTwin) {
-        // Deeper dual-layered harmonic chord: warm body + current root immediately,
-        // then a pentatonic fifth above staggered by ~40ms.
-        final fifthAsset = _comboScaleIndex + 3 < pentatonicAssets.length
-            ? pentatonicAssets[_comboScaleIndex + 3]
-            : _twinFifthAsset;
-
-        unawaited(_tryPlay(noteAsset, volume: (baseVolume * 0.88).clamp(0.45, 0.80)));
-        unawaited(_tryPlay(_twinBodyAsset, volume: 0.62));
-        Future<void>.delayed(const Duration(milliseconds: 40), () {
-          if (!soundEnabled) return;
-          unawaited(_tryPlay(fifthAsset, volume: 0.56));
-        });
-      } else {
-        unawaited(_tryPlay(noteAsset, volume: baseVolume));
-        if (combo > pentatonicAssets.length) {
-          // Subtle shimmer layer for streaks above the 8-note top octave.
-          unawaited(_tryPlay(_shimmerAsset, volume: 0.24));
-        }
-      }
+    // never adds latency to the escape sound.
+    if (shouldPlayAudio) {
+      final baseVol = isBigPayoff
+          ? 0.86
+          : (0.72 + math.min(combo, 6) * 0.015).clamp(0.72, 0.82);
+      // Slightly attenuate overlapping rapid taps so stacked waveforms stay clean.
+      final safeVol = isRapidStreak ? (baseVol * 0.90) : baseVol;
+      unawaited(_tryPlay(soundStyle.assetFile, volume: safeVol));
     }
 
     if (hapticsEnabled) {
-      if (isTwin) {
+      if (isBigPayoff) {
         unawaited(_safeHaptic(HapticFeedback.mediumImpact));
       } else if (isRapidStreak) {
         unawaited(_safeHaptic(HapticFeedback.selectionClick));
@@ -208,7 +272,14 @@ class FeedbackService {
     }
   }
 
-  /// Crisp glass/metallic "ting" synced to a Deflector Mirror bounce (`/` or `\`).
+  /// Plays a single live preview of [style] when selected in the Sound Picker,
+  /// respecting the master [soundEnabled] toggle.
+  Future<void> playSoundPreview(ArrowSoundStyle style) async {
+    if (!soundEnabled) return;
+    unawaited(_tryPlay(style.assetFile, volume: 0.82));
+  }
+
+  /// Crisp glassy "ting" synced to a Deflector Mirror bounce (`/` or `\`).
   Future<void> playDeflectorBounce() async {
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     // Prevent duplicate audio clipping when twins bounce on the same frame.
@@ -216,7 +287,7 @@ class FeedbackService {
     _lastDeflectorMs = nowMs;
 
     if (soundEnabled) {
-      unawaited(_tryPlay(_deflectorAsset, volume: 0.52));
+      unawaited(_tryPlay(_mirrorTingAsset, volume: 0.62));
     }
     if (hapticsEnabled) {
       unawaited(_safeHaptic(HapticFeedback.selectionClick));
@@ -224,7 +295,7 @@ class FeedbackService {
   }
 
   /// Low, muted soft thud + heavy impact when a tapped arrow is blocked,
-  /// resetting the pentatonic Flow Combo index back to 0.
+  /// resetting the Flow Combo index back to 0.
   Future<void> playBlocked() async {
     resetCombo();
     if (soundEnabled) {
@@ -245,23 +316,20 @@ class FeedbackService {
     }
   }
 
-  /// Soft mechanical wooden/tick click when a pivot arrow rotates 90°.
+  /// Subtle haptic tick when a pivot arrow rotates 90°.
   Future<void> playPivotRotate() async {
-    if (soundEnabled) {
-      unawaited(_tryPlay(_rotateAsset, volume: 0.60));
-    }
     if (hapticsEnabled) {
       unawaited(_safeHaptic(HapticFeedback.selectionClick));
     }
   }
 
-  /// Subtle crisp metallic "unlock" click layered right after the Key escapes.
+  /// Subtle crisp glassy ping layered right after the Key escapes.
   Future<void> playUnlock({bool delayed = false}) async {
     if (delayed) {
       await Future<void>.delayed(const Duration(milliseconds: 35));
     }
     if (soundEnabled) {
-      unawaited(_tryPlay(_unlockAsset, volume: 0.66));
+      unawaited(_tryPlay(_mirrorTingAsset, volume: 0.44));
     }
     if (hapticsEnabled) {
       unawaited(_safeHaptic(HapticFeedback.selectionClick));
@@ -293,21 +361,59 @@ class FeedbackService {
     }
   }
 
+  /// Crisp coin tick + light haptic when the `+X Coins` badge pops in.
+  Future<void> playCoinTick() async {
+    if (soundEnabled) {
+      unawaited(_tryPlay(_mirrorTingAsset, volume: 0.48));
+    }
+    if (hapticsEnabled) {
+      unawaited(_safeHaptic(HapticFeedback.selectionClick));
+    }
+  }
+
+  /// Celebratory unlock chime + medium haptic when purchasing a new arrow skin.
+  Future<void> playSkinUnlock() async {
+    if (soundEnabled) {
+      const notes = [4, 7]; // A4, E5
+      for (var i = 0; i < notes.length; i++) {
+        final asset = pentatonicAssets[notes[i]];
+        if (i == 0) {
+          unawaited(_tryPlay(asset, volume: 0.54));
+        } else {
+          Future<void>.delayed(const Duration(milliseconds: 80), () {
+            unawaited(_tryPlay(asset, volume: 0.62));
+          });
+        }
+      }
+    }
+    if (hapticsEnabled) {
+      unawaited(_safeHaptic(HapticFeedback.mediumImpact));
+    }
+  }
+
   /// Subtle cue when undoing a move (also resets Flow Combo scale index).
   Future<void> playUndo() async {
     resetCombo();
-    if (soundEnabled) {
-      unawaited(_tryPlay(_rotateAsset, volume: 0.42));
-    }
     if (hapticsEnabled) {
       unawaited(_safeHaptic(HapticFeedback.lightImpact));
     }
   }
 
-  /// Gentle ascending 3-note pentatonic chord arpeggio celebrating a board clear.
+  /// Gentle ascending 3-note pentatonic chime arpeggio celebrating a board clear.
   Future<void> playLevelClear() async {
     if (soundEnabled) {
-      unawaited(_tryPlay(_winAsset, volume: 0.80));
+      const notes = [2, 4, 7]; // E4, A4, E5
+      for (var i = 0; i < notes.length; i++) {
+        final asset = pentatonicAssets[notes[i]];
+        final vol = (0.50 + i * 0.08).clamp(0.45, 0.68);
+        if (i == 0) {
+          unawaited(_tryPlay(asset, volume: vol));
+        } else {
+          Future<void>.delayed(Duration(milliseconds: i * 95), () {
+            unawaited(_tryPlay(asset, volume: vol));
+          });
+        }
+      }
     }
     if (hapticsEnabled) {
       unawaited(_safeHaptic(HapticFeedback.mediumImpact));

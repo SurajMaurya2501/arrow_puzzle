@@ -52,6 +52,8 @@ class _ArrowFlowAppState extends State<ArrowFlowApp>
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive) {
       _game.saveActiveGameIfNeeded();
+    } else if (state == AppLifecycleState.resumed) {
+      _game.refreshNotificationPermissionStatus();
     }
   }
 

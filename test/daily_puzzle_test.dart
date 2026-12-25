@@ -1,6 +1,10 @@
+import 'package:arrow_puzzle/game/arrow_flow_game.dart';
+import 'package:arrow_puzzle/game/components/arrow_component.dart';
 import 'package:arrow_puzzle/game/logic/board_engine.dart';
 import 'package:arrow_puzzle/game/logic/daily_puzzle_service.dart';
 import 'package:arrow_puzzle/game/services/storage_service.dart';
+import 'package:flame/game.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -150,5 +154,43 @@ void main() {
       expect(storage.dailyStars, isEmpty);
       expect(storage.getDailyStars('2026-12-23'), 0);
     });
+  });
+
+  group('Daily puzzle entrance visibility', () {
+    testWidgets(
+      'all arrows reach scale 1.0 even after a large frame-time spike',
+      (WidgetTester tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final game = ArrowFlowGame();
+
+        await tester.pumpWidget(
+          GameWidget<ArrowFlowGame>(
+            game: game,
+            overlayBuilderMap: {
+              ArrowFlowGame.overlayHome: (_, _) => const SizedBox.shrink(),
+              ArrowFlowGame.overlayHud: (_, _) => const SizedBox.shrink(),
+              ArrowFlowGame.overlayWin: (_, _) => const SizedBox.shrink(),
+              ArrowFlowGame.overlayLose: (_, _) => const SizedBox.shrink(),
+            },
+          ),
+        );
+        await tester.pump();
+        await tester.pump();
+
+        game.startDailyPuzzle(date: DateTime(2026, 12, 25));
+        await tester.pump();
+
+        // Simulate a 600ms frame hitch right as the daily board mounts.
+        await tester.pump(const Duration(milliseconds: 600));
+        await tester.pump(const Duration(milliseconds: 20));
+
+        final arrows = game.children.whereType<ArrowComponent>().toList();
+        expect(arrows, isNotEmpty);
+        for (final arrow in arrows) {
+          expect(arrow.scale.x, closeTo(1.0, 0.001));
+          expect(arrow.scale.y, closeTo(1.0, 0.001));
+        }
+      },
+    );
   });
 }

@@ -6,6 +6,7 @@ import 'package:flame/components.dart';
 import 'package:flame/game.dart';
 import 'package:flutter/foundation.dart';
 
+import '../theme/arrow_skins.dart';
 import '../theme/palette.dart';
 import 'components/arrow_component.dart';
 import 'components/deflector_component.dart';
@@ -15,7 +16,9 @@ import 'logic/board_engine.dart';
 import 'logic/daily_puzzle_service.dart';
 import 'logic/level_generator.dart';
 import 'logic/star_rating.dart';
+import 'services/economy_service.dart';
 import 'services/feedback_service.dart';
+import 'services/notification_service.dart';
 import 'services/storage_service.dart';
 
 /// Immutable UI snapshot published via [ValueNotifier] so thin Flutter overlays
@@ -41,6 +44,11 @@ class HudSnapshot {
   final List<String> unlockedThemeIds;
   final bool soundEnabled;
   final bool hapticsEnabled;
+  final ArrowSoundStyle soundStyle;
+  final bool remindersEnabled;
+  final int reminderFrequency;
+  final bool notificationsPermitted;
+  final bool hasPromptedReminders;
   final bool isPlaying;
   final bool isOnHome;
   final bool hasKeyLock;
@@ -76,6 +84,11 @@ class HudSnapshot {
   final int longestFlowCombo;
   final int perfectBoardsCount;
   final int totalDailyCompleted;
+  final int totalCoins;
+  final int levelScore;
+  final int lastCoinsEarned;
+  final List<String> unlockedArrowSkins;
+  final String equippedArrowSkinId;
 
   const HudSnapshot({
     required this.levelNumber,
@@ -97,6 +110,11 @@ class HudSnapshot {
     required this.unlockedThemeIds,
     required this.soundEnabled,
     required this.hapticsEnabled,
+    this.soundStyle = ArrowSoundStyle.zip,
+    this.remindersEnabled = true,
+    this.reminderFrequency = 3,
+    this.notificationsPermitted = true,
+    this.hasPromptedReminders = false,
     required this.isPlaying,
     this.isOnHome = true,
     required this.hasKeyLock,
@@ -132,6 +150,11 @@ class HudSnapshot {
     this.longestFlowCombo = 0,
     this.perfectBoardsCount = 0,
     this.totalDailyCompleted = 0,
+    this.totalCoins = 0,
+    this.levelScore = 0,
+    this.lastCoinsEarned = 0,
+    this.unlockedArrowSkins = const ['classic_slate'],
+    this.equippedArrowSkinId = 'classic_slate',
   });
 
   int get arrowsCleared => math.max(0, totalArrows - remainingArrows);
@@ -314,6 +337,7 @@ class ArrowFlowGame extends FlameGame {
   final LevelGenerator levelGenerator;
   final DailyPuzzleService dailyPuzzleService;
   final FeedbackService feedback;
+  final NotificationService notifications;
   final StorageService storage;
 
   BoardEngine? _engine;
@@ -323,6 +347,11 @@ class ArrowFlowGame extends FlameGame {
   late final _BoardSurfaceComponent _boardSurface;
 
   ArrowPalette _palette = ArrowPalette.obsidianFlow;
+  ArrowSkin _equippedArrowSkin = ArrowSkin.classicSlate;
+  List<String> _cachedUnlockedArrowSkins = const ['classic_slate'];
+  int _cachedTotalCoins = 0;
+  int _levelScore = 0;
+  int _lastCoinsEarned = 0;
   GameMode _mode = GameMode.zen;
   int _levelNumber = 1;
   int _lives = maxLives;
@@ -343,6 +372,10 @@ class ArrowFlowGame extends FlameGame {
   int _cachedLongestStreak = 0;
   int _cachedTotalArrowsCleared = 0;
   int _cachedLongestFlowCombo = 0;
+  bool _cachedRemindersEnabled = true;
+  int _cachedReminderFrequency = 3;
+  bool _notificationsPermitted = true;
+  bool _cachedHasPromptedReminders = false;
   bool _isDailyPuzzle = false;
   DateTime? _dailyDate;
   String? _dailyDateKey;
@@ -377,6 +410,9 @@ class ArrowFlowGame extends FlameGame {
   /// Reactive active theme ID consumed by the Theme Picker sheet.
   late final ValueNotifier<String> themeIdNotifier;
 
+  /// Reactive active arrow-exit sound style consumed by the Sound Picker sheet.
+  late final ValueNotifier<ArrowSoundStyle> soundStyleNotifier;
+
   /// Reactive pending contextual mechanic tip key (`'key_lock'`, `'pivot'`,
   /// `'deflector'`, `'twin'`) shown once on first encounter.
   final ValueNotifier<String?> pendingMechanicTipNotifier =
@@ -386,17 +422,21 @@ class ArrowFlowGame extends FlameGame {
     LevelGenerator? levelGenerator,
     DailyPuzzleService? dailyPuzzleService,
     FeedbackService? feedback,
+    NotificationService? notifications,
     StorageService? storage,
   }) : levelGenerator = levelGenerator ?? const LevelGenerator(),
        dailyPuzzleService = dailyPuzzleService ?? const DailyPuzzleService(),
        feedback = feedback ?? FeedbackService(),
+       notifications = notifications ?? NotificationService.instance,
        storage = storage ?? StorageService() {
     themeIdNotifier = ValueNotifier<String>(_palette.id);
+    soundStyleNotifier = ValueNotifier<ArrowSoundStyle>(this.feedback.soundStyle);
     hudNotifier = ValueNotifier<HudSnapshot>(_buildSnapshot());
   }
 
   BoardEngine? get engine => _engine;
   ArrowPalette get palette => _palette;
+  ArrowSkin get equippedArrowSkin => _equippedArrowSkin;
   Rect get boardRect => _boardRect;
   double get cellSize => _cellSize;
   HintSuggestion? get activeHint => _activeHint;
@@ -413,6 +453,8 @@ class ArrowFlowGame extends FlameGame {
     await storage.initialize();
     feedback.soundEnabled = storage.soundEnabled;
     feedback.hapticsEnabled = storage.hapticsEnabled;
+    feedback.soundStyle = ArrowSoundStyle.fromId(storage.selectedSoundStyleId);
+    soundStyleNotifier.value = feedback.soundStyle;
     // Preload audio pools in the background during onLoad so the home screen
     // appears instantly and all pools are warm before the first tap.
     unawaited(feedback.initialize());
@@ -422,7 +464,18 @@ class ArrowFlowGame extends FlameGame {
     _levelNumber = storage.currentLevel;
     _syncStarStatsFromStorage();
     _syncDailyAndPersonalStatsFromStorage();
+    _syncReminderPrefsFromStorage();
+    _syncEconomyAndSkinsFromStorage();
     _savedBoardState = storage.loadSavedBoardStateFor(levelNumber: _levelNumber);
+
+    // Initialize local notifications silently (never prompts permission on launch).
+    unawaited(
+      notifications.initialize().then((_) async {
+        _notificationsPermitted = await notifications.areNotificationsEnabled();
+        await notifications.rescheduleReminders(storage: storage);
+        _publishSnapshot();
+      }),
+    );
 
     _boardSurface = _BoardSurfaceComponent(this);
     add(_boardSurface);
@@ -708,7 +761,13 @@ class ArrowFlowGame extends FlameGame {
     _combo = 0;
 
     if (record.isClear) {
-      _score = math.max(0, _score - 10 * record.removedArrows.length);
+      final undoPenalty = EconomyService.scoreForEscape(
+        flowCombo: _combo,
+        isTwinEscape: record.removedArrows.length >= 2,
+      );
+      _score = math.max(0, _score - undoPenalty);
+      _levelScore = math.max(0, _levelScore - undoPenalty);
+      unawaited(storage.setLevelScore(_levelScore));
 
       // Re-lock any arrows that were unlocked by this key.
       for (final lockedId in record.unlockedArrowIds) {
@@ -726,6 +785,7 @@ class ArrowFlowGame extends FlameGame {
         final comp = ArrowComponent(
           entity: restored,
           palette: _palette,
+          skin: _equippedArrowSkin,
           homePosition: cellCenter(restored.row, restored.col),
           cellSize: _cellSize,
           onTapArrow: _handleArrowTap,
@@ -757,6 +817,134 @@ class ArrowFlowGame extends FlameGame {
     _publishSnapshot();
   }
 
+  void selectSoundStyle(ArrowSoundStyle style, {bool preview = true}) {
+    feedback.soundStyle = style;
+    soundStyleNotifier.value = style;
+    unawaited(storage.setSelectedSoundStyle(style.id));
+    if (preview) {
+      unawaited(feedback.playSoundPreview(style));
+    }
+    _publishSnapshot();
+  }
+
+  /// Triggers the OS notification permission prompt once when the player
+  /// first enters the home screen.
+  Future<void> requestNotificationPermissionOnFirstHomeEntry() async {
+    await notifications.initialize();
+    if (_cachedHasPromptedReminders) {
+      await refreshNotificationPermissionStatus();
+      return;
+    }
+
+    _cachedHasPromptedReminders = true;
+    _cachedRemindersEnabled = true;
+    await storage.setHasPromptedReminders(true);
+    await storage.setRemindersEnabled(true);
+
+    var permitted = await notifications.areNotificationsEnabled();
+    if (!permitted) {
+      permitted = await notifications.requestPermissions();
+    }
+    _notificationsPermitted = permitted;
+
+    if (permitted) {
+      await notifications.rescheduleReminders(storage: storage);
+    }
+    _publishSnapshot();
+  }
+
+  /// Attempts to enable notifications from the Home screen when previously
+  /// denied. Falls back to opening system notification settings if the OS
+  /// permission dialog can no longer be shown.
+  Future<void> enableNotificationsFromHome() async {
+    final permitted = await toggleReminders(true);
+    if (!permitted) {
+      await notifications.openAppNotificationSettings();
+    }
+  }
+
+  /// Enables or disables local daily reminder notifications.
+  ///
+  /// When enabling for the first time, requests the OS runtime notification
+  /// permission (Android 13+ / iOS). Returns `true` if notifications are
+  /// permitted after this call.
+  Future<bool> toggleReminders(bool enabled) async {
+    _cachedRemindersEnabled = enabled;
+    _cachedHasPromptedReminders = true;
+    await storage.setHasPromptedReminders(true);
+    await storage.setRemindersEnabled(enabled);
+
+    if (!enabled) {
+      await notifications.cancelAll();
+      _publishSnapshot();
+      return false;
+    }
+
+    var permitted = await notifications.areNotificationsEnabled();
+    if (!permitted) {
+      permitted = await notifications.requestPermissions();
+    }
+    _notificationsPermitted = permitted;
+
+    if (permitted) {
+      await notifications.rescheduleReminders(storage: storage);
+    }
+    _publishSnapshot();
+    return permitted;
+  }
+
+  /// Sets daily reminder frequency (`1`, `2`, or `3` times per day) and
+  /// reschedules local notifications immediately.
+  Future<void> setReminderFrequency(int frequency) async {
+    final clamped = frequency.clamp(1, 3);
+    _cachedReminderFrequency = clamped;
+    _cachedRemindersEnabled = true;
+    await storage.setReminderFrequency(clamped);
+    await storage.setRemindersEnabled(true);
+
+    if (!_cachedHasPromptedReminders) {
+      _cachedHasPromptedReminders = true;
+      await storage.setHasPromptedReminders(true);
+      var permitted = await notifications.areNotificationsEnabled();
+      if (!permitted) {
+        permitted = await notifications.requestPermissions();
+      }
+      _notificationsPermitted = permitted;
+    }
+
+    if (_notificationsPermitted) {
+      await notifications.rescheduleReminders(storage: storage);
+    }
+    _publishSnapshot();
+  }
+
+  /// Dismisses the soft post-level reminder prompt without requesting OS permission.
+  Future<void> dismissReminderPrompt() async {
+    _cachedHasPromptedReminders = true;
+    _cachedRemindersEnabled = false;
+    await storage.setHasPromptedReminders(true);
+    await storage.setRemindersEnabled(false);
+    await notifications.cancelAll();
+    _publishSnapshot();
+  }
+
+  /// Opens the Android system notification settings screen for ArrowFlow.
+  Future<bool> openNotificationSettings() {
+    return notifications.openAppNotificationSettings();
+  }
+
+  /// Re-checks OS notification permission and re-syncs schedules when the app
+  /// returns to the foreground (e.g., after returning from system Settings).
+  Future<void> refreshNotificationPermissionStatus() async {
+    if (!notifications.isInitialized) return;
+    final permitted = await notifications.areNotificationsEnabled();
+    _notificationsPermitted = permitted;
+    if (_cachedRemindersEnabled && _cachedHasPromptedReminders && permitted) {
+      await notifications.rescheduleReminders(storage: storage);
+    }
+    _publishSnapshot();
+  }
+
   void setMode(GameMode newMode) {
     _mode = newMode;
     _publishSnapshot();
@@ -785,6 +973,56 @@ class ArrowFlowGame extends FlameGame {
       defl.updatePalette(_palette);
     }
     _publishSnapshot();
+  }
+
+  /// Equips an already-unlocked basic arrow skin and immediately updates all
+  /// arrows on the live Flame canvas.
+  void equipArrowSkin(String skinId) {
+    final skin = ArrowSkin.byId(skinId);
+    if (!_cachedUnlockedArrowSkins.contains(skin.id) && !skin.isFree) {
+      return;
+    }
+    _equippedArrowSkin = skin;
+    unawaited(storage.setEquippedArrowSkinId(skin.id));
+    for (final comp in _arrowComponents.values) {
+      comp.updateSkin(skin);
+    }
+    _publishSnapshot();
+  }
+
+  /// Purchases a locked basic arrow skin if affordable, saves it to
+  /// `shared_preferences`, auto-equips it, and updates the live board.
+  /// Returns `true` when unlocked and equipped.
+  Future<bool> purchaseArrowSkin(String skinId) async {
+    final skin = ArrowSkin.byId(skinId);
+    if (_cachedUnlockedArrowSkins.contains(skin.id) || skin.isFree) {
+      equipArrowSkin(skin.id);
+      return true;
+    }
+    if (_cachedTotalCoins < skin.price) {
+      return false;
+    }
+
+    final spent = await storage.spendCoins(skin.price);
+    if (!spent) return false;
+
+    _cachedTotalCoins = storage.totalCoins;
+    final updatedUnlocked = List<String>.from(_cachedUnlockedArrowSkins);
+    if (!updatedUnlocked.contains(skin.id)) {
+      updatedUnlocked.add(skin.id);
+    }
+    _cachedUnlockedArrowSkins = List.unmodifiable(updatedUnlocked);
+    await storage.unlockArrowSkin(skin.id);
+
+    _equippedArrowSkin = skin;
+    await storage.setEquippedArrowSkinId(skin.id);
+    for (final comp in _arrowComponents.values) {
+      comp.updateSkin(skin);
+    }
+
+    unawaited(feedback.playSkinUnlock());
+    _publishSnapshot();
+    return true;
   }
 
   // ---------------------------------------------------------------------------
@@ -838,6 +1076,9 @@ class ArrowFlowGame extends FlameGame {
     _statusBanner = null;
     _statusBannerTimer = 0;
     if (resetScore) _score = 0;
+    _levelScore = 0;
+    _lastCoinsEarned = 0;
+    unawaited(storage.setLevelScore(0));
     _isPlaying = markPlaying;
 
     _recomputeLayout();
@@ -866,6 +1107,7 @@ class ArrowFlowGame extends FlameGame {
       final comp = ArrowComponent(
         entity: arrow,
         palette: _palette,
+        skin: _equippedArrowSkin,
         homePosition: cellCenter(arrow.row, arrow.col),
         cellSize: _cellSize,
         onTapArrow: _handleArrowTap,
@@ -920,8 +1162,15 @@ class ArrowFlowGame extends FlameGame {
         _cachedTotalArrowsCleared += clearedList.length;
         unawaited(storage.addArrowsCleared(clearedList.length));
 
-        final basePoints = (10 + math.min(_combo - 1, 10) * 5) * clearedList.length;
-        _score += basePoints;
+        final isTwinEscape =
+            clearedList.length >= 2 || clearedList.any((a) => a.isTwin);
+        final escapePoints = EconomyService.scoreForEscape(
+          flowCombo: _combo,
+          isTwinEscape: isTwinEscape,
+        );
+        _score += escapePoints;
+        _levelScore += escapePoints;
+        unawaited(storage.setLevelScore(_levelScore));
 
         // Blitz Mode: +2s bonus on every 5-combo streak!
         if (_mode == GameMode.blitz && _combo > 0 && _combo % 5 == 0) {
@@ -936,9 +1185,27 @@ class ArrowFlowGame extends FlameGame {
           _activeHint = null;
         }
 
-        final isTwinEscape =
-            clearedList.length >= 2 || clearedList.any((a) => a.isTwin);
-        unawaited(feedback.playArrowEscape(combo: _combo, isTwin: isTwinEscape));
+        final isPivotEscape =
+            clearedList.any((a) => a.type == ArrowType.pivot);
+        final isKeyUnlock = result.unlockedIds.isNotEmpty;
+        final isFinalArrow = _engine!.isCleared;
+        final isCascade = _engine!.remainingCount == 1;
+        final isDeflectorBoost = clearedList.any((a) {
+          final trace = result.escapeTraces[a.id];
+          return trace != null && trace.bounceWaypoints.isNotEmpty;
+        });
+        final isRocketEscape = isFinalArrow || _combo >= 8 || isDeflectorBoost;
+        unawaited(
+          feedback.playArrowEscape(
+            combo: _combo,
+            isTwin: isTwinEscape,
+            isPivot: isPivotEscape,
+            isKeyUnlock: isKeyUnlock,
+            isFinalArrow: isFinalArrow,
+            isCascade: isCascade,
+            isDeflectorBoost: isDeflectorBoost,
+          ),
+        );
 
         for (final arrow in clearedList) {
           final arrowComp = _arrowComponents.remove(arrow.id);
@@ -948,19 +1215,21 @@ class ArrowFlowGame extends FlameGame {
               ? _palette.twin
               : (arrow.type == ArrowType.key
                   ? _palette.keyLockColorFor(arrow.lockId)
-                  : (arrow.type == ArrowType.pivot ? _palette.pivot : _palette.accent));
+                  : (arrow.type == ArrowType.pivot
+                      ? _palette.pivot
+                      : _equippedArrowSkin.resolveGlowColor(_palette)));
 
           add(
             ParticleBurstComponent(
               origin: cellCenter(arrow.row, arrow.col),
               color: burstColor,
-              count: 9,
-              speedMin: _cellSize * 0.9,
-              speedMax: _cellSize * 2.5,
+              count: isRocketEscape ? 14 : 9,
+              speedMin: _cellSize * (isRocketEscape ? 1.2 : 0.9),
+              speedMax: _cellSize * (isRocketEscape ? 3.2 : 2.5),
               radiusMin: 1.8,
-              radiusMax: 3.8,
+              radiusMax: isRocketEscape ? 4.4 : 3.8,
               directionalAngle: arrow.direction.angleRadians,
-              spreadRadians: math.pi * 0.65,
+              spreadRadians: math.pi * (isRocketEscape ? 0.55 : 0.65),
             ),
           );
 
@@ -1118,6 +1387,15 @@ class ArrowFlowGame extends FlameGame {
       final dateKey = _dailyDateKey!;
       final previousBest = _cachedDailyStars[dateKey] ?? 0;
       _isNewBestStars = _earnedStars > previousBest;
+      _lastCoinsEarned = EconomyService.calculateLevelClearCoins(
+        newStars: _earnedStars,
+        previousStars: previousBest,
+        isDaily: true,
+      );
+      if (_lastCoinsEarned > 0) {
+        _cachedTotalCoins += _lastCoinsEarned;
+        unawaited(storage.addCoins(_lastCoinsEarned));
+      }
 
       final updatedDates = List<String>.from(_cachedCompletedDailyDates);
       if (!updatedDates.contains(dateKey)) {
@@ -1141,10 +1419,23 @@ class ArrowFlowGame extends FlameGame {
         _cachedLongestStreak = computedLongest;
       }
 
-      unawaited(storage.recordDailyCompletion(dateKey, _earnedStars));
+      unawaited(
+        storage.recordDailyCompletion(dateKey, _earnedStars).then((_) {
+          return notifications.rescheduleReminders(storage: storage);
+        }),
+      );
     } else {
       final previousBest = storage.getLevelStars(_levelNumber);
       _isNewBestStars = _earnedStars > previousBest;
+      _lastCoinsEarned = EconomyService.calculateLevelClearCoins(
+        newStars: _earnedStars,
+        previousStars: previousBest,
+        isDaily: false,
+      );
+      if (_lastCoinsEarned > 0) {
+        _cachedTotalCoins += _lastCoinsEarned;
+        unawaited(storage.addCoins(_lastCoinsEarned));
+      }
       if (_isNewBestStars) {
         final updated = Map<int, int>.from(_cachedLevelStars);
         updated[_levelNumber] = _earnedStars;
@@ -1369,6 +1660,8 @@ class ArrowFlowGame extends FlameGame {
     _combo = saved.flowCombo;
     _maxCombo = saved.maxFlowCombo;
     _score = saved.score;
+    _levelScore = saved.score;
+    _lastCoinsEarned = 0;
     _blitzSecondsLeft = saved.blitzSecondsLeft ?? blitzInitialSeconds;
     _lastDisplayedSecond = _blitzSecondsLeft.ceil();
     _earnedStars = 0;
@@ -1407,6 +1700,7 @@ class ArrowFlowGame extends FlameGame {
       final comp = ArrowComponent(
         entity: arrow,
         palette: _palette,
+        skin: _equippedArrowSkin,
         homePosition: cellCenter(arrow.row, arrow.col),
         cellSize: _cellSize,
         onTapArrow: _handleArrowTap,
@@ -1442,6 +1736,18 @@ class ArrowFlowGame extends FlameGame {
     _cachedLongestStreak = storage.longestDailyStreak;
     _cachedTotalArrowsCleared = storage.totalArrowsCleared;
     _cachedLongestFlowCombo = storage.longestFlowCombo;
+  }
+
+  void _syncReminderPrefsFromStorage() {
+    _cachedRemindersEnabled = storage.remindersEnabled;
+    _cachedReminderFrequency = storage.reminderFrequency;
+    _cachedHasPromptedReminders = storage.hasPromptedReminders;
+  }
+
+  void _syncEconomyAndSkinsFromStorage() {
+    _cachedTotalCoins = storage.totalCoins;
+    _cachedUnlockedArrowSkins = List.unmodifiable(storage.unlockedArrowSkins);
+    _equippedArrowSkin = ArrowSkin.byId(storage.equippedArrowSkinId);
   }
 
   void _publishSnapshot() {
@@ -1482,6 +1788,11 @@ class ArrowFlowGame extends FlameGame {
       unlockedThemeIds: storage.unlockedThemeIds,
       soundEnabled: feedback.soundEnabled,
       hapticsEnabled: feedback.hapticsEnabled,
+      soundStyle: feedback.soundStyle,
+      remindersEnabled: _cachedRemindersEnabled,
+      reminderFrequency: _cachedReminderFrequency,
+      notificationsPermitted: _notificationsPermitted,
+      hasPromptedReminders: _cachedHasPromptedReminders,
       isPlaying: _isPlaying,
       isOnHome: _isOnHome,
       hasKeyLock: level?.hasKeyLock ?? false,
@@ -1519,6 +1830,11 @@ class ArrowFlowGame extends FlameGame {
       longestFlowCombo: _cachedLongestFlowCombo,
       perfectBoardsCount: _cachedPerfectLevelsCount + dailyPerfectCount,
       totalDailyCompleted: _cachedCompletedDailyDates.length,
+      totalCoins: _cachedTotalCoins,
+      levelScore: _levelScore,
+      lastCoinsEarned: _lastCoinsEarned,
+      unlockedArrowSkins: _cachedUnlockedArrowSkins,
+      equippedArrowSkinId: _equippedArrowSkin.id,
     );
   }
 }

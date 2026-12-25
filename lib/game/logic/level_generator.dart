@@ -1,7 +1,41 @@
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
+
 import 'arrow_model.dart';
 import 'board_engine.dart';
+
+/// Quality and difficulty metrics computed for a candidate ArrowFlow board.
+class LevelQualityMetrics {
+  /// Number of immediately escapable arrows on turn 1 (`findEscapableMoves()`).
+  final int openingMoves;
+
+  /// Critical-path dependency depth: how many sequential arrow waves must clear
+  /// before the deepest blocked arrow can finally escape.
+  final int dependencyDepth;
+
+  /// Arrows pointing toward an empty edge where a `/` or `\` mirror bends
+  /// their ray into a blocker or bounce loop.
+  final int mirrorTrapCount;
+
+  /// Unlocked twin arrows whose own ray is clear, while their linked partner
+  /// across the board is blocked or locked.
+  final int twinTrapCount;
+
+  /// Whether the board is confirmed solvable from start to finish.
+  final bool isSolvable;
+
+  const LevelQualityMetrics({
+    required this.openingMoves,
+    required this.dependencyDepth,
+    required this.mirrorTrapCount,
+    required this.twinTrapCount,
+    required this.isSolvable,
+  });
+
+  /// Total decoy/trap arrows that appear open at first glance but are blocked.
+  int get totalTrapCount => mirrorTrapCount + twinTrapCount;
+}
 
 /// Deterministic reverse-placement level generator for ArrowFlow.
 ///
@@ -136,17 +170,17 @@ class LevelGenerator {
     const arrows = [
       ArrowEntity(id: 'd0', row: 2, col: 2, direction: Direction.right),
       ArrowEntity(id: 'd1', row: 2, col: 3, direction: Direction.up),
-      ArrowEntity(id: 'd2', row: 1, col: 3, direction: Direction.left),
-      ArrowEntity(id: 'd3', row: 1, col: 2, direction: Direction.left),
+      ArrowEntity(id: 'd2', row: 1, col: 3, direction: Direction.up),
+      ArrowEntity(id: 'd3', row: 1, col: 2, direction: Direction.up),
       ArrowEntity(id: 'd4', row: 1, col: 1, direction: Direction.down),
       ArrowEntity(id: 'd5', row: 2, col: 1, direction: Direction.down),
       ArrowEntity(id: 'd6', row: 3, col: 1, direction: Direction.right),
       ArrowEntity(id: 'd7', row: 3, col: 2, direction: Direction.right),
       ArrowEntity(id: 'd8', row: 3, col: 3, direction: Direction.right),
       ArrowEntity(id: 'd9', row: 3, col: 4, direction: Direction.up),
-      ArrowEntity(id: 'd10', row: 0, col: 3, direction: Direction.up),
+      ArrowEntity(id: 'd10', row: 0, col: 3, direction: Direction.right),
       ArrowEntity(id: 'd11', row: 0, col: 2, direction: Direction.right),
-      ArrowEntity(id: 'd12', row: 1, col: 0, direction: Direction.left),
+      ArrowEntity(id: 'd12', row: 1, col: 0, direction: Direction.right),
       ArrowEntity(id: 'd13', row: 4, col: 1, direction: Direction.down),
       ArrowEntity(id: 'd14', row: 4, col: 2, direction: Direction.left),
       ArrowEntity(id: 'd15', row: 0, col: 4, direction: Direction.up),
@@ -161,12 +195,19 @@ class LevelGenerator {
   }
 
   LevelData _handcraftedLevel5() {
-    // 6x6, 18 arrows, introduces 1 Key & 1 Locked pair + first Deflector Mirror.
+    // 6x6, 18 arrows, introduces 1 Key & 1 Locked pair + Deflector Mirrors
+    // with intentional Mirror Traps.
     const deflectors = [
       DeflectorEntity(
         id: 'm5_0',
         row: 0,
         col: 4,
+        orientation: DeflectorOrientation.backslash,
+      ),
+      DeflectorEntity(
+        id: 'm5_1',
+        row: 3,
+        col: 0,
         orientation: DeflectorOrientation.slash,
       ),
     ];
@@ -194,18 +235,20 @@ class LevelGenerator {
         lockId: 0,
       ),
       ArrowEntity(id: 'e6', row: 1, col: 0, direction: Direction.up),
-      // Supporting interlocking lanes (e10 bounces right -> up off `/` at (0,4))
-      ArrowEntity(id: 'e7', row: 0, col: 3, direction: Direction.up),
+      // Supporting interlocking lanes with two Mirror Traps:
+      // - e7 bounces right -> down off `\` at (0,4) into e11 at (2,4)
+      // - e15 bounces up -> right off `\` at (3,0) into e17 at (3,1)
+      ArrowEntity(id: 'e7', row: 0, col: 3, direction: Direction.right),
       ArrowEntity(id: 'e8', row: 1, col: 3, direction: Direction.up),
       ArrowEntity(id: 'e9', row: 2, col: 3, direction: Direction.up),
       ArrowEntity(id: 'e10', row: 0, col: 2, direction: Direction.right),
-      ArrowEntity(id: 'e11', row: 2, col: 4, direction: Direction.right),
-      ArrowEntity(id: 'e12', row: 2, col: 5, direction: Direction.up),
-      ArrowEntity(id: 'e13', row: 3, col: 4, direction: Direction.right),
-      ArrowEntity(id: 'e14', row: 3, col: 5, direction: Direction.right),
-      ArrowEntity(id: 'e15', row: 4, col: 0, direction: Direction.left),
+      ArrowEntity(id: 'e11', row: 2, col: 4, direction: Direction.down),
+      ArrowEntity(id: 'e12', row: 2, col: 5, direction: Direction.left),
+      ArrowEntity(id: 'e13', row: 3, col: 4, direction: Direction.down),
+      ArrowEntity(id: 'e14', row: 3, col: 5, direction: Direction.up),
+      ArrowEntity(id: 'e15', row: 4, col: 0, direction: Direction.up),
       ArrowEntity(id: 'e16', row: 4, col: 1, direction: Direction.left),
-      ArrowEntity(id: 'e17', row: 3, col: 1, direction: Direction.down),
+      ArrowEntity(id: 'e17', row: 3, col: 1, direction: Direction.up),
     ];
     return const LevelData(
       levelNumber: 5,
@@ -218,19 +261,20 @@ class LevelGenerator {
   }
 
   LevelData _handcraftedLevel6() {
-    // 6x6, 22 arrows, 2 Deflector Mirrors (`/` and `\`) + 1 Key/Lock pair.
+    // 6x6, 22 arrows, 2 Deflector Mirrors (`/` and `/`) + 1 Key/Lock pair
+    // with 2 Mirror Traps (f13 & f14).
     const deflectors = [
       DeflectorEntity(
         id: 'm6_0',
         row: 0,
         col: 3,
-        orientation: DeflectorOrientation.backslash,
+        orientation: DeflectorOrientation.slash,
       ),
       DeflectorEntity(
         id: 'm6_1',
         row: 4,
         col: 4,
-        orientation: DeflectorOrientation.slash,
+        orientation: DeflectorOrientation.backslash,
       ),
     ];
     const arrows = [
@@ -260,20 +304,21 @@ class LevelGenerator {
       ),
       ArrowEntity(id: 'f8', row: 1, col: 1, direction: Direction.up),
       ArrowEntity(id: 'f9', row: 0, col: 1, direction: Direction.up),
-      // Right-side serpentine chain
+      // Right-side serpentine chain with Mirror Traps (f13 -> m6_0 -> f0,
+      // f14 -> m6_1 -> f3)
       ArrowEntity(id: 'f10', row: 2, col: 4, direction: Direction.right),
       ArrowEntity(id: 'f11', row: 2, col: 5, direction: Direction.up),
       ArrowEntity(id: 'f12', row: 1, col: 5, direction: Direction.up),
-      ArrowEntity(id: 'f13', row: 0, col: 5, direction: Direction.right),
-      ArrowEntity(id: 'f14', row: 3, col: 4, direction: Direction.right),
+      ArrowEntity(id: 'f13', row: 0, col: 5, direction: Direction.left),
+      ArrowEntity(id: 'f14', row: 3, col: 4, direction: Direction.down),
       ArrowEntity(id: 'f15', row: 3, col: 5, direction: Direction.down),
       ArrowEntity(id: 'f16', row: 4, col: 5, direction: Direction.down),
-      ArrowEntity(id: 'f17', row: 5, col: 5, direction: Direction.right),
+      ArrowEntity(id: 'f17', row: 5, col: 5, direction: Direction.left),
       // Left-side decoy blockers
       ArrowEntity(id: 'f18', row: 2, col: 1, direction: Direction.left),
       ArrowEntity(id: 'f19', row: 2, col: 0, direction: Direction.down),
       ArrowEntity(id: 'f20', row: 3, col: 0, direction: Direction.down),
-      ArrowEntity(id: 'f21', row: 4, col: 0, direction: Direction.left),
+      ArrowEntity(id: 'f21', row: 4, col: 0, direction: Direction.right),
     ];
     return const LevelData(
       levelNumber: 6,
@@ -288,12 +333,12 @@ class LevelGenerator {
   LevelData _handcraftedLevel7() {
     // 6x6, 18 arrows, introduces Pivot arrows alongside standard/blocked lanes.
     const arrows = [
-      // Top & left edge guards
+      // Top & left edge guards (strictly 2 opening moves: g0 & g2)
       ArrowEntity(id: 'g0', row: 0, col: 2, direction: Direction.up),
-      ArrowEntity(id: 'g1', row: 0, col: 4, direction: Direction.up),
+      ArrowEntity(id: 'g1', row: 0, col: 4, direction: Direction.left),
       ArrowEntity(id: 'g2', row: 2, col: 0, direction: Direction.left),
-      ArrowEntity(id: 'g3', row: 4, col: 5, direction: Direction.right),
-      ArrowEntity(id: 'g4', row: 5, col: 2, direction: Direction.down),
+      ArrowEntity(id: 'g3', row: 4, col: 5, direction: Direction.left),
+      ArrowEntity(id: 'g4', row: 5, col: 2, direction: Direction.up),
       // Pivot arrows initially rotated away from their open lanes
       ArrowEntity(
         id: 'g5',
@@ -320,13 +365,13 @@ class LevelGenerator {
       ArrowEntity(id: 'g8', row: 1, col: 4, direction: Direction.up),
       ArrowEntity(id: 'g9', row: 2, col: 4, direction: Direction.up),
       ArrowEntity(id: 'g10', row: 2, col: 1, direction: Direction.left),
-      ArrowEntity(id: 'g11', row: 3, col: 2, direction: Direction.down),
-      ArrowEntity(id: 'g12', row: 4, col: 2, direction: Direction.down),
-      ArrowEntity(id: 'g13', row: 4, col: 3, direction: Direction.right),
-      ArrowEntity(id: 'g14', row: 4, col: 4, direction: Direction.right),
-      ArrowEntity(id: 'g15', row: 3, col: 4, direction: Direction.down),
-      ArrowEntity(id: 'g16', row: 5, col: 4, direction: Direction.down),
-      ArrowEntity(id: 'g17', row: 1, col: 0, direction: Direction.left),
+      ArrowEntity(id: 'g11', row: 3, col: 2, direction: Direction.left),
+      ArrowEntity(id: 'g12', row: 4, col: 2, direction: Direction.up),
+      ArrowEntity(id: 'g13', row: 4, col: 3, direction: Direction.up),
+      ArrowEntity(id: 'g14', row: 4, col: 4, direction: Direction.up),
+      ArrowEntity(id: 'g15', row: 3, col: 4, direction: Direction.up),
+      ArrowEntity(id: 'g16', row: 5, col: 4, direction: Direction.left),
+      ArrowEntity(id: 'g17', row: 1, col: 0, direction: Direction.down),
     ];
     return const LevelData(
       levelNumber: 7,
@@ -338,8 +383,180 @@ class LevelGenerator {
   }
 
   // ---------------------------------------------------------------------------
+  // Quality Metrics & Difficulty Rules
+  // ---------------------------------------------------------------------------
+
+  /// Minimum critical-path dependency depth required for [levelNumber].
+  int minDependencyDepthForLevel(int levelNumber) {
+    if (levelNumber <= 3) return 0;
+    if (levelNumber <= 7) return 3;
+    if (levelNumber <= 14) return 4;
+    return 5;
+  }
+
+  /// Maximum allowed turn-1 escapable moves for [levelNumber].
+  int maxOpeningMovesForLevel(int levelNumber) {
+    if (levelNumber <= 3) return 4;
+    return 2;
+  }
+
+  /// Minimum decoy/trap arrows required when a board includes deflectors or twins.
+  int minTrapCountForLevel(int levelNumber, {required bool hasMechanics}) {
+    if (levelNumber < 4 || !hasMechanics) return 0;
+    return 2;
+  }
+
+  /// Evaluates [level] for opening bottleneck, critical-path dependency depth,
+  /// mirror/twin decoy traps, and full solvability.
+  LevelQualityMetrics evaluateLevel(LevelData level) {
+    final engine = BoardEngine.fromLevel(level);
+    final openingMoves = engine.findEscapableMoves().length;
+
+    var mirrorTrapCount = 0;
+    var twinTrapCount = 0;
+    for (final arrow in engine.activeArrows) {
+      if (arrow.isLocked) continue;
+      final trace = engine.traceRay(arrow);
+      if (!trace.isClear && trace.hitDeflectorIds.isNotEmpty) {
+        mirrorTrapCount++;
+      }
+      if (arrow.isTwin && trace.isClear && !engine.canEscape(arrow)) {
+        twinTrapCount++;
+      }
+    }
+
+    final (isSolvable, depth) = _simulateDependencyDepth(engine);
+
+    return LevelQualityMetrics(
+      openingMoves: openingMoves,
+      dependencyDepth: depth,
+      mirrorTrapCount: mirrorTrapCount,
+      twinTrapCount: twinTrapCount,
+      isSolvable: isSolvable && engine.isSolvable(),
+    );
+  }
+
+  /// Simulates solving wave-by-wave to compute the critical-path dependency
+  /// depth (how many sequential arrow waves must clear before the deepest
+  /// blocked arrow can finally escape).
+  (bool isSolvable, int depth) _simulateDependencyDepth(BoardEngine source) {
+    final sim = source.clone();
+    if (sim.isCleared) return (true, 0);
+
+    var wave = 0;
+    var lastRemovalWave = 0;
+    var pivotSteps = 0;
+    final maxWaves = sim.remainingCount + 16;
+    final maxPivotSteps = sim.remainingCount * 4 + 16;
+
+    while (!sim.isCleared && wave < maxWaves && pivotSteps < maxPivotSteps) {
+      final moves = sim.findEscapableMoves();
+      if (moves.isNotEmpty) {
+        var removedAny = false;
+        for (final move in moves) {
+          if (sim.getArrowById(move.id) != null) {
+            final res = sim.tapArrow(move.id);
+            if (res.kind == TapOutcomeKind.cleared) {
+              removedAny = true;
+            }
+          }
+        }
+        if (removedAny) {
+          lastRemovalWave = wave;
+          wave++;
+          continue;
+        }
+      }
+
+      // No direct escape: rotate a pivot toward an open ray without advancing
+      // the cleared-arrow wave count.
+      ArrowEntity? pivotToRotate;
+      for (final arrow in sim.activeArrows) {
+        if (arrow.type != ArrowType.pivot) continue;
+        var dir = arrow.direction;
+        for (var i = 0; i < 3; i++) {
+          dir = dir.rotatedClockwise;
+          if (sim.isPathClear(arrow, directionOverride: dir)) {
+            pivotToRotate = arrow;
+            break;
+          }
+        }
+        if (pivotToRotate != null) break;
+      }
+
+      if (pivotToRotate == null) {
+        return (false, lastRemovalWave);
+      }
+      sim.tapArrow(pivotToRotate.id);
+      pivotSteps++;
+    }
+
+    return (sim.isCleared, lastRemovalWave);
+  }
+
+  /// Scores how closely [metrics] satisfies the target difficulty rules.
+  /// Higher is better.
+  int _scoreCandidate({
+    required LevelQualityMetrics metrics,
+    required int maxOpening,
+    required int minDepth,
+    required int minTraps,
+  }) {
+    if (!metrics.isSolvable) return -1000000;
+
+    var score = 0;
+    // Opening bottleneck (strictly prefer 1..maxOpening).
+    if (metrics.openingMoves >= 1 && metrics.openingMoves <= maxOpening) {
+      score += 50000;
+    } else if (metrics.openingMoves > maxOpening) {
+      score -= (metrics.openingMoves - maxOpening) * 4000;
+    } else {
+      score -= 10000;
+    }
+
+    // Dependency depth.
+    if (metrics.dependencyDepth >= minDepth) {
+      score += 20000 + min(metrics.dependencyDepth, 16) * 200;
+    } else {
+      score -= (minDepth - metrics.dependencyDepth) * 3000;
+    }
+
+    // Intentional mirror/twin traps.
+    if (metrics.totalTrapCount >= minTraps) {
+      score += 10000 + min(metrics.totalTrapCount, 8) * 150;
+    } else {
+      score -= (minTraps - metrics.totalTrapCount) * 2500;
+    }
+
+    // Bonus for having exactly 1 or 2 opening moves (no trivial boards).
+    if (metrics.openingMoves == 1 || metrics.openingMoves == 2) {
+      score += 500;
+    }
+
+    return score;
+  }
+
+  bool _meetsQualityRules({
+    required LevelQualityMetrics metrics,
+    required int maxOpening,
+    required int minDepth,
+    required int minTraps,
+  }) {
+    return metrics.isSolvable &&
+        metrics.openingMoves >= 1 &&
+        metrics.openingMoves <= maxOpening &&
+        metrics.dependencyDepth >= minDepth &&
+        metrics.totalTrapCount >= minTraps;
+  }
+
+  // ---------------------------------------------------------------------------
   // Procedural Reverse-Placement Generator (Level 8+)
   // ---------------------------------------------------------------------------
+
+  static const int _maxGenerationAttempts = 80;
+  static const int _strictAttemptBudget = 30;
+  static const int _moderateAttemptBudget = 60;
+  static const int _fallbackMaxOpening = 4;
 
   /// Generates a guaranteed-solvable board using a caller-supplied [rng] seed
   /// and explicit mechanic counts. Used by DailyPuzzleService so every player
@@ -361,57 +578,31 @@ class LevelGenerator {
     final targetCount = max(14, (totalCells * clampedDensity).round());
     final baseSeed = rng.nextInt(1 << 30);
 
-    for (var attempt = 0; attempt < 32; attempt++) {
-      final attemptRng = Random(baseSeed ^ (attempt * 104729 + 17));
-      final candidate = _buildReversePlacedLevel(
-        levelNumber: levelNumber,
-        rows: rows,
-        cols: cols,
-        targetCount: targetCount,
-        deflectorCount: deflectorCount,
-        twinPairCount: twinPairCount,
-        keyLockPairs: keyLockPairs,
-        pivotCount: pivotCount,
-        rng: attemptRng,
-      );
+    final minDepth = totalCells >= 48 ? 5 : 4;
+    final hasMechanics = deflectorCount > 0 || twinPairCount > 0;
+    final minTraps = hasMechanics ? 2 : 0;
 
-      if (candidate != null) {
-        final verifier = BoardEngine.fromLevel(candidate);
-        if (verifier.isSolvable()) {
-          return LevelData(
-            levelNumber: candidate.levelNumber,
-            rows: candidate.rows,
-            cols: candidate.cols,
-            arrows: candidate.arrows,
-            deflectors: candidate.deflectors,
-            isHandcrafted: false,
-            title: title,
-          );
-        }
-      }
-    }
-
-    // Safe guaranteed-solvable fallback preserving the chosen grid size and
-    // core mechanics.
-    final fallbackRng = Random(baseSeed ^ 31337);
-    final fallback = _buildReversePlacedLevel(
+    final chosen = _searchBestCandidate(
       levelNumber: levelNumber,
       rows: rows,
       cols: cols,
-      targetCount: max(12, (totalCells * 0.50).round()),
-      deflectorCount: min(1, deflectorCount),
-      twinPairCount: min(1, twinPairCount),
-      keyLockPairs: 0,
-      pivotCount: min(1, pivotCount),
-      rng: fallbackRng,
-    )!;
+      targetCount: targetCount,
+      deflectorCount: deflectorCount,
+      twinPairCount: twinPairCount,
+      keyLockPairs: keyLockPairs,
+      pivotCount: pivotCount,
+      baseSeed: baseSeed,
+      strictMaxOpening: 2,
+      minDepth: minDepth,
+      minTraps: minTraps,
+    );
 
     return LevelData(
-      levelNumber: fallback.levelNumber,
-      rows: fallback.rows,
-      cols: fallback.cols,
-      arrows: fallback.arrows,
-      deflectors: fallback.deflectors,
+      levelNumber: chosen.levelNumber,
+      rows: chosen.rows,
+      cols: chosen.cols,
+      arrows: chosen.arrows,
+      deflectors: chosen.deflectors,
       isHandcrafted: false,
       title: title,
     );
@@ -430,8 +621,63 @@ class LevelGenerator {
     final keyLockPairs = _keyLockPairCount(levelNumber);
     final pivotCount = _pivotCount(levelNumber);
 
-    for (var attempt = 0; attempt < 28; attempt++) {
-      final rng = Random(levelNumber * 7919 + attempt * 104729 + 17);
+    final hasMechanics = deflectorCount > 0 || twinPairCount > 0;
+    return _searchBestCandidate(
+      levelNumber: levelNumber,
+      rows: rows,
+      cols: cols,
+      targetCount: targetCount,
+      deflectorCount: deflectorCount,
+      twinPairCount: twinPairCount,
+      keyLockPairs: keyLockPairs,
+      pivotCount: pivotCount,
+      baseSeed: levelNumber * 7919,
+      strictMaxOpening: maxOpeningMovesForLevel(levelNumber),
+      minDepth: minDependencyDepthForLevel(levelNumber),
+      minTraps: minTrapCountForLevel(levelNumber, hasMechanics: hasMechanics),
+    );
+  }
+
+  /// Bounded retry loop (max 80 attempts) with progressive rule relaxation:
+  /// - Attempts 1–30 (Strict): exact target openingMoves, dependencyDepth, traps.
+  /// - Attempts 31–60 (Moderate): openingMoves + 1, dependencyDepth - 1, traps.
+  /// - Attempts 61–80 (Fast Fallback): any verified-solvable board with
+  ///   openingMoves <= 4, returning the highest-scoring bestCandidate seen.
+  LevelData _searchBestCandidate({
+    required int levelNumber,
+    required int rows,
+    required int cols,
+    required int targetCount,
+    required int deflectorCount,
+    required int twinPairCount,
+    required int keyLockPairs,
+    required int pivotCount,
+    required int baseSeed,
+    required int strictMaxOpening,
+    required int minDepth,
+    required int minTraps,
+  }) {
+    LevelData? bestCandidate;
+    var bestScore = -10000000;
+
+    for (var attempt = 0; attempt < _maxGenerationAttempts; attempt++) {
+      final attemptRng = Random(baseSeed ^ (attempt * 104729 + 17));
+      final isStrict = attempt < _strictAttemptBudget;
+      final isModerate =
+          attempt >= _strictAttemptBudget && attempt < _moderateAttemptBudget;
+
+      final targetMaxOpening = isStrict
+          ? strictMaxOpening
+          : isModerate
+              ? strictMaxOpening + 1
+              : _fallbackMaxOpening;
+      final targetMinDepth = isStrict
+          ? minDepth
+          : isModerate
+              ? max(1, minDepth - 1)
+              : 0;
+      final targetMinTraps = isStrict || isModerate ? minTraps : 0;
+
       final candidate = _buildReversePlacedLevel(
         levelNumber: levelNumber,
         rows: rows,
@@ -441,28 +687,78 @@ class LevelGenerator {
         twinPairCount: twinPairCount,
         keyLockPairs: keyLockPairs,
         pivotCount: pivotCount,
-        rng: rng,
+        maxOpeningTarget: targetMaxOpening,
+        rng: attemptRng,
       );
 
-      if (candidate != null) {
-        final verifier = BoardEngine.fromLevel(candidate);
-        if (verifier.isSolvable()) {
-          return candidate;
+      if (candidate == null) continue;
+
+      final metrics = evaluateLevel(candidate);
+      if (!metrics.isSolvable) continue;
+
+      final score = _scoreCandidate(
+        metrics: metrics,
+        maxOpening: strictMaxOpening,
+        minDepth: minDepth,
+        minTraps: minTraps,
+      );
+      if (score > bestScore) {
+        bestScore = score;
+        bestCandidate = candidate;
+      }
+
+      final meetsTier = isStrict || isModerate
+          ? _meetsQualityRules(
+              metrics: metrics,
+              maxOpening: targetMaxOpening,
+              minDepth: targetMinDepth,
+              minTraps: targetMinTraps,
+            )
+          : metrics.openingMoves >= 1 &&
+              metrics.openingMoves <= _fallbackMaxOpening;
+
+      if (meetsTier) {
+        final chosen = (!isStrict && !isModerate && bestCandidate != null)
+            ? bestCandidate
+            : candidate;
+        if (kDebugMode) {
+          debugPrint(
+            'Level $levelNumber generated in ${attempt + 1} attempts '
+            '(fallback: ${!isStrict})',
+          );
         }
+        return chosen;
       }
     }
 
+    if (bestCandidate != null) {
+      if (kDebugMode) {
+        debugPrint(
+          'Level $levelNumber generated in $_maxGenerationAttempts attempts '
+          '(fallback: true)',
+        );
+      }
+      return bestCandidate;
+    }
+
     // Safe guaranteed-solvable fallback preserving vertical layout & core mechanics.
-    final fallbackRng = Random(levelNumber * 31337);
+    if (kDebugMode) {
+      debugPrint(
+        'Level $levelNumber generated in $_maxGenerationAttempts attempts '
+        '(fallback: true, emergency)',
+      );
+    }
+    final fallbackRng = Random(baseSeed ^ 31337);
     return _buildReversePlacedLevel(
       levelNumber: levelNumber,
       rows: rows,
       cols: cols,
-      targetCount: max(12, (totalCells * 0.48).round()),
+      targetCount: max(12, (rows * cols * 0.48).round()),
       deflectorCount: min(1, deflectorCount),
       twinPairCount: min(1, twinPairCount),
       keyLockPairs: 0,
-      pivotCount: 0,
+      pivotCount: min(1, pivotCount),
+      maxOpeningTarget: strictMaxOpening,
       rng: fallbackRng,
     )!;
   }
@@ -504,6 +800,7 @@ class LevelGenerator {
     required int twinPairCount,
     required int keyLockPairs,
     required int pivotCount,
+    required int maxOpeningTarget,
     required Random rng,
   }) {
     // 1. Place Deflector Mirrors first (sparingly, avoiding direct corners).
@@ -553,9 +850,9 @@ class LevelGenerator {
 
     final placed = <ArrowEntity>[];
     final deflectorMap = {for (final d in deflectors) d.cell: d};
-    final maxTries = rows * cols * 16;
+    final maxTries = min(rows * cols * 6, 140);
 
-    // Seed first arrow near center.
+    // Seed first arrow near center with a long inward/bounced ray.
     final playableList = <GridCell>[];
     for (var r = 0; r < rows; r++) {
       for (var c = 0; c < cols; c++) {
@@ -573,10 +870,28 @@ class LevelGenerator {
     final seedPool = playableList.take(min(6, playableList.length)).toList();
     final seedCell = seedPool[rng.nextInt(seedPool.length)];
     final seedDirs = Direction.values
-        .where((d) => _isBouncedRayFree(seedCell.row, seedCell.col, d, rows, cols, occupied, deflectorMap))
+        .where((d) => _isBouncedRayFree(
+              seedCell.row,
+              seedCell.col,
+              d,
+              rows,
+              cols,
+              occupied,
+              deflectorMap,
+            ))
         .toList();
     final d0 = seedDirs.isNotEmpty
-        ? seedDirs[rng.nextInt(seedDirs.length)]
+        ? _chooseDirection(
+            seedCell.row,
+            seedCell.col,
+            seedDirs,
+            placed,
+            rows,
+            cols,
+            occupied,
+            deflectorMap,
+            rng,
+          )
         : Direction.up;
 
     occupied[seedCell.row][seedCell.col] = true;
@@ -589,15 +904,33 @@ class LevelGenerator {
       ),
     );
 
-    // 2. Reverse-place arrows whose full bounced rays are clear against currently placed arrows.
+    // 2. Reverse-place arrows in dependency-chaining order:
+    // prioritize cells that block currently-open arrows and cells sitting
+    // after mirror bounces so boards naturally yield deep chains, tight
+    // opening bottlenecks, and genuine Mirror Traps.
     var consecutiveMisses = 0;
     while (placed.length < targetCount && consecutiveMisses < maxTries) {
-      final cell = _pickCandidateCell(rows, cols, occupied, placed, deflectorMap, rng);
+      final cell = _pickCandidateCell(
+        rows,
+        cols,
+        occupied,
+        placed,
+        deflectorMap,
+        rng,
+      );
       if (cell == null) break;
 
       final validDirs = <Direction>[];
       for (final dir in Direction.values) {
-        if (_isBouncedRayFree(cell.row, cell.col, dir, rows, cols, occupied, deflectorMap)) {
+        if (_isBouncedRayFree(
+          cell.row,
+          cell.col,
+          dir,
+          rows,
+          cols,
+          occupied,
+          deflectorMap,
+        )) {
           validDirs.add(dir);
         }
       }
@@ -607,7 +940,42 @@ class LevelGenerator {
         continue;
       }
 
-      final dir = _chooseDirection(validDirs, placed, rng);
+      // Avoid creating permanent un-blockable edge exits until near the end
+      // of placement so opening bottlenecks stay tightly at 1-2 moves.
+      final blockableDirs = validDirs
+          .where((d) =>
+              _analyzeRaySpace(
+                cell.row,
+                cell.col,
+                d,
+                rows,
+                cols,
+                occupied,
+                deflectorMap,
+              ).$1 >=
+              1)
+          .toList();
+      if (blockableDirs.isEmpty &&
+          placed.length < targetCount - maxOpeningTarget &&
+          consecutiveMisses < 3) {
+        consecutiveMisses++;
+        continue;
+      }
+
+      final candidateDirs =
+          blockableDirs.isNotEmpty ? blockableDirs : validDirs;
+
+      final dir = _chooseDirection(
+        cell.row,
+        cell.col,
+        candidateDirs,
+        placed,
+        rows,
+        cols,
+        occupied,
+        deflectorMap,
+        rng,
+      );
       occupied[cell.row][cell.col] = true;
       placed.add(
         ArrowEntity(
@@ -626,8 +994,10 @@ class LevelGenerator {
 
     final arrows = List<ArrowEntity>.from(placed);
     final assignedIndices = <int>{};
+    final indexById = {for (var i = 0; i < arrows.length; i++) arrows[i].id: i};
 
-    // 3. Assign Key/Lock pairs (verified solvable without pivot rotations).
+    // 3. Assign Key/Lock pairs along the reverse-placement chain:
+    // Locked arrows deeper (lower index), Key arrows shallower (higher index).
     if (keyLockPairs > 0 && arrows.length >= 6) {
       final actualPairs = min(keyLockPairs, arrows.length ~/ 5);
       for (var lockId = 0; lockId < actualPairs; lockId++) {
@@ -643,8 +1013,20 @@ class LevelGenerator {
         }
         if (lockCandidates.isEmpty || keyCandidates.isEmpty) break;
 
+        // Bias keys slightly toward blocked arrows rather than free turn-1 taps.
+        final probe = BoardEngine(
+          rows: rows,
+          cols: cols,
+          initialArrows: arrows,
+          initialDeflectors: deflectors,
+        );
+        final blockedKeys = keyCandidates
+            .where((i) => !probe.isPathClear(arrows[i]))
+            .toList();
+        final keyPool = blockedKeys.isNotEmpty ? blockedKeys : keyCandidates;
+
         final lockIdx = lockCandidates[rng.nextInt(lockCandidates.length)];
-        final keyIdx = keyCandidates[rng.nextInt(keyCandidates.length)];
+        final keyIdx = keyPool[rng.nextInt(keyPool.length)];
 
         final backupLock = arrows[lockIdx];
         final backupKey = arrows[keyIdx];
@@ -675,23 +1057,49 @@ class LevelGenerator {
       }
     }
 
-    // 4. Assign Twin Arrow pairs only when both arrows can escape simultaneously
-    // without blocking each other in the solved order.
+    // 4. Assign Twin Arrow pairs, prioritizing Twin Traps:
+    // pair one currently-open arrow (looks free!) with a deeper blocked or
+    // locked arrow so tapping blindly fails.
     if (twinPairCount > 0 && arrows.length >= 8) {
       var assignedTwins = 0;
-      for (var attempt = 0; attempt < twinPairCount * 8 && assignedTwins < twinPairCount; attempt++) {
-        // Pair arrows from similar reverse-placement wave so neither blocks the other.
-        final candidates = <int>[];
-        for (var i = 0; i < arrows.length; i++) {
-          if (!assignedIndices.contains(i)) candidates.add(i);
-        }
-        if (candidates.length < 2) break;
+      for (var attempt = 0;
+          attempt < twinPairCount * 12 && assignedTwins < twinPairCount;
+          attempt++) {
+        final probe = BoardEngine(
+          rows: rows,
+          cols: cols,
+          initialArrows: arrows,
+          initialDeflectors: deflectors,
+        );
+        final openPool = <int>[];
+        final blockedPool = <int>[];
+        final allPool = <int>[];
 
-        // Pick one near the end of placement (easier wave) and another nearby.
-        candidates.sort((a, b) => b.compareTo(a));
-        final idxA = candidates[rng.nextInt(min(candidates.length, 6))];
-        final otherPool = candidates.where((i) => i != idxA).toList();
-        final idxB = otherPool[rng.nextInt(min(otherPool.length, 6))];
+        for (var i = 0; i < arrows.length; i++) {
+          if (assignedIndices.contains(i)) continue;
+          allPool.add(i);
+          if (probe.isPathClear(arrows[i])) {
+            openPool.add(i);
+          } else {
+            blockedPool.add(i);
+          }
+        }
+        if (allPool.length < 2) break;
+
+        int idxA;
+        int idxB;
+        if (openPool.isNotEmpty && blockedPool.isNotEmpty) {
+          idxA = openPool[rng.nextInt(openPool.length)];
+          // Prefer a blocked partner that is not too deep (high index first)
+          // so the pair remains cleanly solvable.
+          blockedPool.sort((a, b) => b.compareTo(a));
+          idxB = blockedPool[rng.nextInt(min(blockedPool.length, 8))];
+        } else {
+          allPool.sort((a, b) => b.compareTo(a));
+          idxA = allPool[rng.nextInt(min(allPool.length, 6))];
+          final otherPool = allPool.where((i) => i != idxA).toList();
+          idxB = otherPool[rng.nextInt(min(otherPool.length, 6))];
+        }
 
         final groupId = 'twin_${levelNumber}_$assignedTwins';
         final backupA = arrows[idxA];
@@ -717,27 +1125,61 @@ class LevelGenerator {
       }
     }
 
-    // 5. Assign Pivot arrows (never overwriting locked/key/twin arrows so
-    // mechanics remain crisp and readable).
+    // 5. Assign Pivot arrows, prioritizing currently-open arrows (to tighten
+    // the opening bottleneck to 1–2 moves without harming solvability) and
+    // filling remaining pivot budget with mid-chain blockers.
     if (pivotCount > 0 && arrows.length >= 8) {
-      final candidates = <int>[];
+      final probe = BoardEngine(
+        rows: rows,
+        cols: cols,
+        initialArrows: arrows,
+        initialDeflectors: deflectors,
+      );
+      final openEscapable = probe
+          .findEscapableMoves()
+          .map((a) => indexById[a.id]!)
+          .where((i) => !assignedIndices.contains(i))
+          .toList()
+        ..shuffle(rng);
+
+      final otherCandidates = <int>[];
       for (var i = 0; i < arrows.length; i++) {
-        if (!assignedIndices.contains(i)) candidates.add(i);
+        if (!assignedIndices.contains(i) && !openEscapable.contains(i)) {
+          otherCandidates.add(i);
+        }
       }
-      candidates.shuffle(rng);
+      otherCandidates.shuffle(rng);
+
+      // Keep at least 1–2 open moves so turn 1 always has a direct escape.
+      final excessOpen = max(0, openEscapable.length - maxOpeningTarget);
+      final prioritized = <int>[
+        ...openEscapable.take(excessOpen),
+        ...otherCandidates,
+        ...openEscapable.skip(excessOpen),
+      ];
 
       var added = 0;
-      for (final idx in candidates) {
+      for (final idx in prioritized) {
         if (added >= pivotCount) break;
         final original = arrows[idx];
-        final turns = 1 + rng.nextInt(3);
-        var rotatedDir = original.direction;
-        for (var t = 0; t < turns; t++) {
-          rotatedDir = rotatedDir.rotatedClockwise;
+
+        // Choose a rotated direction that is actually blocked on turn 1 so the
+        // pivot requires deliberate inspection & rotation.
+        final blockedRotations = <Direction>[];
+        var rot = original.direction;
+        for (var t = 1; t <= 3; t++) {
+          rot = rot.rotatedClockwise;
+          if (!probe.isPathClear(original, directionOverride: rot)) {
+            blockedRotations.add(rot);
+          }
         }
+        final targetDir = blockedRotations.isNotEmpty
+            ? blockedRotations[rng.nextInt(blockedRotations.length)]
+            : original.direction.rotatedClockwise;
+
         arrows[idx] = original.copyWith(
           type: ArrowType.pivot,
-          direction: rotatedDir,
+          direction: targetDir,
         );
         assignedIndices.add(idx);
         added++;
@@ -762,17 +1204,26 @@ class LevelGenerator {
     Map<GridCell, DeflectorEntity> deflectors,
     Random rng,
   ) {
-    final blockerCells = <GridCell>[];
+    final openBlockerCells = <GridCell>{};
+    final mirrorTrapCells = <GridCell>{};
+    final anyBlockerCells = <GridCell>{};
+    final openHitCounts = <GridCell, int>{};
     final emptyCells = <GridCell>[];
 
-    // Prefer cells sitting along existing arrows' bounced rays to create deep chains.
-    final inExistingRay = <GridCell>{};
+    // Single pass over already-placed arrows: track cells inside currently-
+    // unblocked rays (to tighten the opening bottleneck and deepen chains),
+    // how many open arrows each cell can choke, and post-bounce cells that
+    // create intentional Mirror Traps.
     for (final a in placed) {
       var dir = a.direction;
       var r = a.row + dir.dRow;
       var c = a.col + dir.dCol;
+      var bounced = false;
+      var hitBlocker = false;
       final visited = <int>{};
+      final rayEmpty = <(GridCell, bool)>[];
       final maxSteps = rows * cols * 2;
+
       for (var s = 0; s < maxSteps && r >= 0 && r < rows && c >= 0 && c < cols; s++) {
         final key = ((r * cols + c) << 2) | dir.index;
         if (!visited.add(key)) break;
@@ -780,53 +1231,146 @@ class LevelGenerator {
         final defl = deflectors[cell];
         if (defl != null) {
           dir = defl.orientation.reflect(dir);
+          bounced = true;
           r += dir.dRow;
           c += dir.dCol;
           continue;
         }
-        if (!occupied[r][c]) {
-          inExistingRay.add(cell);
+        if (occupied[r][c]) {
+          hitBlocker = true;
+          break;
         }
+        rayEmpty.add((cell, bounced));
         r += dir.dRow;
         c += dir.dCol;
       }
+
+      for (final (cell, afterBounce) in rayEmpty) {
+        anyBlockerCells.add(cell);
+        if (!hitBlocker) {
+          openBlockerCells.add(cell);
+          openHitCounts[cell] = (openHitCounts[cell] ?? 0) + 1;
+          if (afterBounce) {
+            mirrorTrapCells.add(cell);
+          }
+        }
+      }
     }
+
+    final mirrorPool = <GridCell>[];
+    final openPool = <GridCell>[];
+    final anyPool = <GridCell>[];
 
     for (var r = 0; r < rows; r++) {
       for (var c = 0; c < cols; c++) {
         if (occupied[r][c]) continue;
         final cell = GridCell(r, c);
-        if (!_hasAnyEmptyBouncedRay(r, c, rows, cols, occupied, deflectors)) continue;
-        emptyCells.add(cell);
-        if (inExistingRay.contains(cell)) {
-          blockerCells.add(cell);
+        if (!_hasAnyEmptyBouncedRay(r, c, rows, cols, occupied, deflectors)) {
+          continue;
         }
+        emptyCells.add(cell);
+        if (mirrorTrapCells.contains(cell)) mirrorPool.add(cell);
+        if (openBlockerCells.contains(cell)) openPool.add(cell);
+        if (anyBlockerCells.contains(cell)) anyPool.add(cell);
       }
     }
 
     if (emptyCells.isEmpty) return null;
 
-    if (blockerCells.isNotEmpty && rng.nextDouble() < 0.72) {
-      return blockerCells[rng.nextInt(blockerCells.length)];
+    // Prefer cells that choke multiple currently-open arrows at once, keeping
+    // the opening bottleneck strictly at 1-2 moves even on large boards.
+    GridCell pickBestOpen(List<GridCell> pool) {
+      if (pool.length == 1) return pool.first;
+      pool.sort((a, b) => (openHitCounts[b] ?? 0).compareTo(openHitCounts[a] ?? 0));
+      final topCount = openHitCounts[pool.first] ?? 0;
+      final top = pool.where((c) => (openHitCounts[c] ?? 0) >= max(1, topCount - 1)).toList();
+      return top[rng.nextInt(top.length)];
+    }
+
+    final roll = rng.nextDouble();
+    if (mirrorPool.isNotEmpty && roll < 0.35) {
+      return pickBestOpen(mirrorPool);
+    }
+    if (openPool.isNotEmpty && roll < 0.94) {
+      return pickBestOpen(openPool);
+    }
+    if (anyPool.isNotEmpty && roll < 0.98) {
+      return anyPool[rng.nextInt(anyPool.length)];
     }
     return emptyCells[rng.nextInt(emptyCells.length)];
   }
 
   Direction _chooseDirection(
+    int row,
+    int col,
     List<Direction> validDirs,
     List<ArrowEntity> placed,
+    int rows,
+    int cols,
+    List<List<bool>> occupied,
+    Map<GridCell, DeflectorEntity> deflectors,
     Random rng,
   ) {
     if (validDirs.length == 1) return validDirs.first;
 
-    if (placed.isNotEmpty && rng.nextDouble() < 0.65) {
-      final lastDir = placed.last.direction;
-      final varied = validDirs.where((d) => d != lastDir).toList();
-      if (varied.isNotEmpty) {
-        return varied[rng.nextInt(varied.length)];
-      }
+    // Score each valid direction so arrows point through mirrors and across
+    // empty interior cells (blockable later) rather than immediately exiting
+    // an adjacent edge as a permanent free opening move.
+    final scored = <(Direction dir, int score)>[];
+    for (final dir in validDirs) {
+      final (emptyAhead, hitsMirror) =
+          _analyzeRaySpace(row, col, dir, rows, cols, occupied, deflectors);
+      var score = min(emptyAhead, 6) * 2;
+      if (hitsMirror && emptyAhead >= 1) score += 8;
+      if (emptyAhead == 0) score -= 12;
+      if (placed.isNotEmpty && dir != placed.last.direction) score += 2;
+      scored.add((dir, score));
     }
-    return validDirs[rng.nextInt(validDirs.length)];
+
+    scored.sort((a, b) => b.$2.compareTo(a.$2));
+    final bestScore = scored.first.$2;
+    final top = scored.where((e) => e.$2 >= bestScore - 3).toList();
+    return top[rng.nextInt(top.length)].$1;
+  }
+
+  (int emptyAhead, bool hitsMirror) _analyzeRaySpace(
+    int row,
+    int col,
+    Direction initialDir,
+    int rows,
+    int cols,
+    List<List<bool>> occupied,
+    Map<GridCell, DeflectorEntity> deflectors,
+  ) {
+    var dir = initialDir;
+    var r = row + dir.dRow;
+    var c = col + dir.dCol;
+    var emptyCount = 0;
+    var hitsMirror = false;
+    final visited = <int>{};
+    final maxSteps = rows * cols * 4 + 8;
+
+    for (var s = 0; s < maxSteps; s++) {
+      if (r < 0 || r >= rows || c < 0 || c >= cols) break;
+      final key = ((r * cols + c) << 2) | dir.index;
+      if (!visited.add(key)) break;
+
+      final defl = deflectors[GridCell(r, c)];
+      if (defl != null) {
+        hitsMirror = true;
+        dir = defl.orientation.reflect(dir);
+        r += dir.dRow;
+        c += dir.dCol;
+        continue;
+      }
+
+      if (occupied[r][c]) break;
+      emptyCount++;
+      r += dir.dRow;
+      c += dir.dCol;
+    }
+
+    return (emptyCount, hitsMirror);
   }
 
   bool _hasAnyEmptyBouncedRay(
