@@ -140,7 +140,9 @@ class _SoundPickerSheet extends StatelessWidget {
                         icon: hud.hapticsEnabled
                             ? Icons.vibration_rounded
                             : Icons.smartphone_rounded,
-                        label: hud.hapticsEnabled ? 'Haptics On' : 'Haptics Off',
+                        label: hud.hapticsEnabled
+                            ? 'Haptics On'
+                            : 'Haptics Off',
                         enabled: hud.hapticsEnabled,
                         onTap: () {
                           HapticFeedback.selectionClick();
@@ -283,10 +285,7 @@ class _SoundStyleCard extends StatelessWidget {
                 ? accent.withValues(alpha: palette.isDark ? 0.14 : 0.10)
                 : palette.surfaceElevated.withValues(alpha: 0.55),
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: borderColor,
-              width: selected ? 1.8 : 1.0,
-            ),
+            border: Border.all(color: borderColor, width: selected ? 1.8 : 1.0),
           ),
           child: Row(
             children: [
