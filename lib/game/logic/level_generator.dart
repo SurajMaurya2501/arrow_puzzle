@@ -40,13 +40,15 @@ class LevelQualityMetrics {
 /// Deterministic reverse-placement level generator for ArrowFlow.
 ///
 /// Progression:
-/// - Levels 1–4: Crisp intro boards (standard blocking chains)
-/// - Level 5: Key & Lock + first Deflector Mirror intro
-/// - Level 6: Deflector Mirrors (`/` and `\`) + Key & Lock
-/// - Level 7: Pivot Arrows intro
-/// - Level 8–9: Linked / Twin Arrows intro alongside Deflectors
-/// - Level 10+: Taller vertical boards combining Deflector Mirrors,
-///   Twin Arrows, Key/Lock, and Pivots.
+/// - Level 1: Standard arrows only (`4x4`)
+/// - Level 2: Key & Lock arrows ONLY (`5x5`, 1 Key + 1 Locked pair)
+/// - Level 3: Pivot arrows ONLY (`5x5`, 2 Pivot arrows)
+/// - Level 4: Deflector Mirror ONLY (`5x5`, 1 `/` mirror with clean bounce exits)
+/// - Level 5: Linked / Twin arrows ONLY (`5x5`, 1 Twin pair)
+/// - Level 6: Two-mechanic combo — Key & Lock + Pivot (`6x6`)
+/// - Level 7: Two-mechanic combo — Deflector Mirrors + Twin (`6x6`)
+/// - Level 8+: Full mix combining Deflector Mirrors, Twin Arrows, Key/Lock,
+///   and Pivots with bottleneck, dependency-depth, and trap rules.
 class LevelGenerator {
   const LevelGenerator();
 
@@ -75,8 +77,8 @@ class LevelGenerator {
   }
 
   int gridSizeForLevel(int levelNumber) {
-    if (levelNumber <= 2) return 4;
-    if (levelNumber <= 4) return 5;
+    if (levelNumber <= 1) return 4;
+    if (levelNumber <= 5) return 5;
     if (levelNumber <= 8) return 6;
     if (levelNumber <= 14) return 8;
     if (levelNumber <= 22) return 9;
@@ -84,8 +86,8 @@ class LevelGenerator {
   }
 
   (int rows, int cols) dimensionsForLevel(int levelNumber) {
-    if (levelNumber <= 2) return (4, 4);
-    if (levelNumber <= 4) return (5, 5);
+    if (levelNumber <= 1) return (4, 4);
+    if (levelNumber <= 5) return (5, 5);
     if (levelNumber <= 8) return (6, 6);
     if (levelNumber == 9) return (7, 6);
     if (levelNumber <= 14) return (8, 7);
@@ -117,268 +119,255 @@ class LevelGenerator {
   }
 
   LevelData _handcraftedLevel2() {
-    // 4x4, 10 arrows, 3 cross-axis blocking chains (depth 2–3).
+    // 5x5, introduces Key & Lock ONLY (1 Key + 1 Locked pair, zero other mechanics).
     const arrows = [
-      ArrowEntity(id: 'b0', row: 0, col: 2, direction: Direction.up),
-      ArrowEntity(id: 'b1', row: 0, col: 1, direction: Direction.right),
-      ArrowEntity(id: 'b2', row: 1, col: 1, direction: Direction.up),
-      ArrowEntity(id: 'b3', row: 2, col: 1, direction: Direction.up),
-      ArrowEntity(id: 'b4', row: 1, col: 3, direction: Direction.right),
-      ArrowEntity(id: 'b5', row: 1, col: 2, direction: Direction.right),
-      ArrowEntity(id: 'b6', row: 2, col: 2, direction: Direction.up),
-      ArrowEntity(id: 'b7', row: 3, col: 1, direction: Direction.left),
-      ArrowEntity(id: 'b8', row: 3, col: 2, direction: Direction.left),
-      ArrowEntity(id: 'b9', row: 3, col: 3, direction: Direction.left),
+      // Immediately clear Key arrow so players discover the unlock flow right away.
+      ArrowEntity(
+        id: 'k2_0',
+        row: 1,
+        col: 1,
+        direction: Direction.up,
+        type: ArrowType.key,
+        lockId: 0,
+      ),
+      // Locked arrow opens cleanly downward once the Key escapes.
+      ArrowEntity(
+        id: 'l2_0',
+        row: 2,
+        col: 2,
+        direction: Direction.down,
+        type: ArrowType.locked,
+        lockId: 0,
+      ),
+      // Supporting standard arrows forming short, readable chains.
+      ArrowEntity(id: 's2_0', row: 2, col: 1, direction: Direction.up),
+      ArrowEntity(id: 's2_1', row: 2, col: 3, direction: Direction.left),
+      ArrowEntity(id: 's2_2', row: 3, col: 3, direction: Direction.left),
+      ArrowEntity(id: 's2_3', row: 1, col: 2, direction: Direction.down),
+      ArrowEntity(id: 's2_4', row: 1, col: 3, direction: Direction.right),
+      ArrowEntity(id: 's2_5', row: 0, col: 3, direction: Direction.down),
+      ArrowEntity(id: 's2_6', row: 3, col: 1, direction: Direction.down),
     ];
     return const LevelData(
       levelNumber: 2,
-      gridSize: 4,
+      gridSize: 5,
       arrows: arrows,
       isHandcrafted: true,
-      title: 'Chain Reaction',
+      title: 'Key & Lock',
     );
   }
 
   LevelData _handcraftedLevel3() {
-    // 5x5, 13 arrows, tighter layout where edge blockers protect the core.
+    // 5x5, introduces Pivot arrows ONLY (2 pivots, zero locks/mirrors/twins).
     const arrows = [
-      ArrowEntity(id: 'c0', row: 0, col: 2, direction: Direction.up),
-      ArrowEntity(id: 'c1', row: 2, col: 4, direction: Direction.right),
-      ArrowEntity(id: 'c2', row: 4, col: 2, direction: Direction.down),
-      ArrowEntity(id: 'c3', row: 2, col: 0, direction: Direction.left),
-      ArrowEntity(id: 'c4', row: 1, col: 2, direction: Direction.up),
-      ArrowEntity(id: 'c5', row: 0, col: 1, direction: Direction.right),
-      ArrowEntity(id: 'c6', row: 2, col: 3, direction: Direction.right),
-      ArrowEntity(id: 'c7', row: 1, col: 4, direction: Direction.down),
-      ArrowEntity(id: 'c8', row: 3, col: 2, direction: Direction.down),
-      ArrowEntity(id: 'c9', row: 4, col: 3, direction: Direction.left),
-      ArrowEntity(id: 'c10', row: 2, col: 1, direction: Direction.left),
-      ArrowEntity(id: 'c11', row: 3, col: 0, direction: Direction.up),
-      ArrowEntity(id: 'c12', row: 2, col: 2, direction: Direction.up),
+      // Both pivots rotate 1 tap (90° CW) into completely open exit lanes.
+      ArrowEntity(
+        id: 'p3_0',
+        row: 2,
+        col: 2,
+        direction: Direction.right,
+        type: ArrowType.pivot,
+      ),
+      ArrowEntity(
+        id: 'p3_1',
+        row: 1,
+        col: 1,
+        direction: Direction.down,
+        type: ArrowType.pivot,
+      ),
+      // Standard arrows.
+      ArrowEntity(id: 's3_0', row: 2, col: 3, direction: Direction.up),
+      ArrowEntity(id: 's3_1', row: 2, col: 1, direction: Direction.left),
+      ArrowEntity(id: 's3_2', row: 1, col: 3, direction: Direction.right),
+      ArrowEntity(id: 's3_3', row: 0, col: 2, direction: Direction.left),
+      ArrowEntity(id: 's3_4', row: 1, col: 2, direction: Direction.up),
+      ArrowEntity(id: 's3_5', row: 3, col: 3, direction: Direction.down),
+      ArrowEntity(id: 's3_6', row: 3, col: 1, direction: Direction.up),
+      ArrowEntity(id: 's3_7', row: 4, col: 1, direction: Direction.up),
     ];
     return const LevelData(
       levelNumber: 3,
       gridSize: 5,
       arrows: arrows,
       isHandcrafted: true,
-      title: 'Edge Guard',
+      title: 'Pivot Twist',
     );
   }
 
   LevelData _handcraftedLevel4() {
-    // 5x5, 16 arrows, crisscrossing spiral paths with decoy lanes.
+    // 5x5, introduces Deflector Mirror ONLY (1 `/` mirror, zero locks/pivots/twins).
+    const deflectors = [
+      DeflectorEntity(
+        id: 'm4_0',
+        row: 1,
+        col: 3,
+        orientation: DeflectorOrientation.slash,
+      ),
+    ];
     const arrows = [
-      ArrowEntity(id: 'd0', row: 2, col: 2, direction: Direction.right),
-      ArrowEntity(id: 'd1', row: 2, col: 3, direction: Direction.up),
-      ArrowEntity(id: 'd2', row: 1, col: 3, direction: Direction.up),
-      ArrowEntity(id: 'd3', row: 1, col: 2, direction: Direction.up),
-      ArrowEntity(id: 'd4', row: 1, col: 1, direction: Direction.down),
-      ArrowEntity(id: 'd5', row: 2, col: 1, direction: Direction.down),
-      ArrowEntity(id: 'd6', row: 3, col: 1, direction: Direction.right),
-      ArrowEntity(id: 'd7', row: 3, col: 2, direction: Direction.right),
-      ArrowEntity(id: 'd8', row: 3, col: 3, direction: Direction.right),
-      ArrowEntity(id: 'd9', row: 3, col: 4, direction: Direction.up),
-      ArrowEntity(id: 'd10', row: 0, col: 3, direction: Direction.right),
-      ArrowEntity(id: 'd11', row: 0, col: 2, direction: Direction.right),
-      ArrowEntity(id: 'd12', row: 1, col: 0, direction: Direction.right),
-      ArrowEntity(id: 'd13', row: 4, col: 1, direction: Direction.down),
-      ArrowEntity(id: 'd14', row: 4, col: 2, direction: Direction.left),
-      ArrowEntity(id: 'd15', row: 0, col: 4, direction: Direction.up),
+      // Both d4_0 (right->up) and d4_1 (up->right) bounce cleanly off `/` to escape.
+      ArrowEntity(id: 'd4_0', row: 1, col: 1, direction: Direction.right),
+      ArrowEntity(id: 'd4_1', row: 3, col: 3, direction: Direction.up),
+      // Supporting standard arrows.
+      ArrowEntity(id: 's4_0', row: 2, col: 1, direction: Direction.up),
+      ArrowEntity(id: 's4_1', row: 3, col: 1, direction: Direction.up),
+      ArrowEntity(id: 's4_2', row: 2, col: 2, direction: Direction.right),
+      ArrowEntity(id: 's4_3', row: 3, col: 2, direction: Direction.up),
+      ArrowEntity(id: 's4_4', row: 0, col: 2, direction: Direction.left),
+      ArrowEntity(id: 's4_5', row: 4, col: 3, direction: Direction.up),
+      ArrowEntity(id: 's4_6', row: 4, col: 2, direction: Direction.right),
     ];
     return const LevelData(
       levelNumber: 4,
       gridSize: 5,
       arrows: arrows,
+      deflectors: deflectors,
       isHandcrafted: true,
-      title: 'Crossfire',
+      title: 'Mirror Bounce',
     );
   }
 
   LevelData _handcraftedLevel5() {
-    // 6x6, 18 arrows, introduces 1 Key & 1 Locked pair + Deflector Mirrors
-    // with intentional Mirror Traps.
-    const deflectors = [
-      DeflectorEntity(
-        id: 'm5_0',
-        row: 0,
-        col: 4,
-        orientation: DeflectorOrientation.backslash,
-      ),
-      DeflectorEntity(
-        id: 'm5_1',
-        row: 3,
-        col: 0,
-        orientation: DeflectorOrientation.slash,
-      ),
-    ];
+    // 5x5, introduces Linked / Twin arrows ONLY (1 pair, zero locks/pivots/mirrors).
     const arrows = [
-      // Core cascade sealed behind Locked arrow
-      ArrowEntity(id: 'e0', row: 2, col: 2, direction: Direction.down),
-      ArrowEntity(id: 'e1', row: 3, col: 2, direction: Direction.down),
+      // Both twins have clear paths immediately so one tap launches the pair together.
       ArrowEntity(
-        id: 'e2',
-        row: 4,
-        col: 2,
-        direction: Direction.down,
-        type: ArrowType.locked,
-        lockId: 0,
-      ),
-      ArrowEntity(id: 'e3', row: 5, col: 2, direction: Direction.right),
-      ArrowEntity(id: 'e4', row: 5, col: 4, direction: Direction.down),
-      // Key arrow behind edge blocker
-      ArrowEntity(
-        id: 'e5',
+        id: 't5_0',
         row: 1,
         col: 1,
-        direction: Direction.left,
-        type: ArrowType.key,
-        lockId: 0,
+        direction: Direction.up,
+        twinGroupId: 'twin_5_0',
       ),
-      ArrowEntity(id: 'e6', row: 1, col: 0, direction: Direction.up),
-      // Supporting interlocking lanes with two Mirror Traps:
-      // - e7 bounces right -> down off `\` at (0,4) into e11 at (2,4)
-      // - e15 bounces up -> right off `\` at (3,0) into e17 at (3,1)
-      ArrowEntity(id: 'e7', row: 0, col: 3, direction: Direction.right),
-      ArrowEntity(id: 'e8', row: 1, col: 3, direction: Direction.up),
-      ArrowEntity(id: 'e9', row: 2, col: 3, direction: Direction.up),
-      ArrowEntity(id: 'e10', row: 0, col: 2, direction: Direction.right),
-      ArrowEntity(id: 'e11', row: 2, col: 4, direction: Direction.down),
-      ArrowEntity(id: 'e12', row: 2, col: 5, direction: Direction.left),
-      ArrowEntity(id: 'e13', row: 3, col: 4, direction: Direction.down),
-      ArrowEntity(id: 'e14', row: 3, col: 5, direction: Direction.up),
-      ArrowEntity(id: 'e15', row: 4, col: 0, direction: Direction.up),
-      ArrowEntity(id: 'e16', row: 4, col: 1, direction: Direction.left),
-      ArrowEntity(id: 'e17', row: 3, col: 1, direction: Direction.up),
+      ArrowEntity(
+        id: 't5_1',
+        row: 3,
+        col: 3,
+        direction: Direction.down,
+        twinGroupId: 'twin_5_0',
+      ),
+      // Supporting standard arrows.
+      ArrowEntity(id: 's5_0', row: 2, col: 1, direction: Direction.up),
+      ArrowEntity(id: 's5_1', row: 2, col: 3, direction: Direction.down),
+      ArrowEntity(id: 's5_2', row: 1, col: 2, direction: Direction.left),
+      ArrowEntity(id: 's5_3', row: 3, col: 2, direction: Direction.right),
+      ArrowEntity(id: 's5_4', row: 0, col: 3, direction: Direction.right),
+      ArrowEntity(id: 's5_5', row: 4, col: 1, direction: Direction.left),
+      ArrowEntity(id: 's5_6', row: 2, col: 2, direction: Direction.left),
     ];
     return const LevelData(
       levelNumber: 5,
-      gridSize: 6,
+      gridSize: 5,
       arrows: arrows,
-      deflectors: deflectors,
       isHandcrafted: true,
-      title: 'Key & Mirror',
+      title: 'Twin Bond',
     );
   }
 
   LevelData _handcraftedLevel6() {
-    // 6x6, 22 arrows, 2 Deflector Mirrors (`/` and `/`) + 1 Key/Lock pair
-    // with 2 Mirror Traps (f13 & f14).
-    const deflectors = [
-      DeflectorEntity(
-        id: 'm6_0',
-        row: 0,
-        col: 3,
-        orientation: DeflectorOrientation.slash,
-      ),
-      DeflectorEntity(
-        id: 'm6_1',
-        row: 4,
-        col: 4,
-        orientation: DeflectorOrientation.backslash,
-      ),
-    ];
-    const arrows = [
-      // Vertical chain blocked by Locked gate
-      ArrowEntity(id: 'f0', row: 1, col: 3, direction: Direction.down),
-      ArrowEntity(id: 'f1', row: 2, col: 3, direction: Direction.down),
-      ArrowEntity(
-        id: 'f2',
-        row: 3,
-        col: 3,
-        direction: Direction.down,
-        type: ArrowType.locked,
-        lockId: 0,
-      ),
-      ArrowEntity(id: 'f3', row: 4, col: 3, direction: Direction.down),
-      ArrowEntity(id: 'f4', row: 5, col: 3, direction: Direction.left),
-      ArrowEntity(id: 'f5', row: 5, col: 2, direction: Direction.left),
-      ArrowEntity(id: 'f6', row: 5, col: 1, direction: Direction.left),
-      // Key lane tucked behind two blockers
-      ArrowEntity(
-        id: 'f7',
-        row: 1,
-        col: 2,
-        direction: Direction.left,
-        type: ArrowType.key,
-        lockId: 0,
-      ),
-      ArrowEntity(id: 'f8', row: 1, col: 1, direction: Direction.up),
-      ArrowEntity(id: 'f9', row: 0, col: 1, direction: Direction.up),
-      // Right-side serpentine chain with Mirror Traps (f13 -> m6_0 -> f0,
-      // f14 -> m6_1 -> f3)
-      ArrowEntity(id: 'f10', row: 2, col: 4, direction: Direction.right),
-      ArrowEntity(id: 'f11', row: 2, col: 5, direction: Direction.up),
-      ArrowEntity(id: 'f12', row: 1, col: 5, direction: Direction.up),
-      ArrowEntity(id: 'f13', row: 0, col: 5, direction: Direction.left),
-      ArrowEntity(id: 'f14', row: 3, col: 4, direction: Direction.down),
-      ArrowEntity(id: 'f15', row: 3, col: 5, direction: Direction.down),
-      ArrowEntity(id: 'f16', row: 4, col: 5, direction: Direction.down),
-      ArrowEntity(id: 'f17', row: 5, col: 5, direction: Direction.left),
-      // Left-side decoy blockers
-      ArrowEntity(id: 'f18', row: 2, col: 1, direction: Direction.left),
-      ArrowEntity(id: 'f19', row: 2, col: 0, direction: Direction.down),
-      ArrowEntity(id: 'f20', row: 3, col: 0, direction: Direction.down),
-      ArrowEntity(id: 'f21', row: 4, col: 0, direction: Direction.right),
-    ];
-    return const LevelData(
+    // 6x6 gentle two-mechanic combo: Key & Lock + Pivot (no mirrors, no twins).
+    for (var seedOffset = 0; seedOffset < 12; seedOffset++) {
+      final level = _searchBestCandidate(
+        levelNumber: 6,
+        rows: 6,
+        cols: 6,
+        targetCount: 16,
+        deflectorCount: 0,
+        twinPairCount: 0,
+        keyLockPairs: 1,
+        pivotCount: 2,
+        baseSeed: (6 + seedOffset * 31) * 7919,
+        strictMaxOpening: 2,
+        minDepth: 3,
+        minTraps: 0,
+      );
+      if (level.hasKeyLock && level.hasPivots) {
+        return LevelData(
+          levelNumber: 6,
+          rows: level.rows,
+          cols: level.cols,
+          arrows: level.arrows,
+          deflectors: const [],
+          isHandcrafted: true,
+          title: 'Seal & Pivot',
+        );
+      }
+    }
+    final fallback = _searchBestCandidate(
       levelNumber: 6,
-      gridSize: 6,
-      arrows: arrows,
-      deflectors: deflectors,
+      rows: 6,
+      cols: 6,
+      targetCount: 16,
+      deflectorCount: 0,
+      twinPairCount: 0,
+      keyLockPairs: 1,
+      pivotCount: 2,
+      baseSeed: 6 * 7919,
+      strictMaxOpening: 2,
+      minDepth: 3,
+      minTraps: 0,
+    );
+    return LevelData(
+      levelNumber: 6,
+      rows: fallback.rows,
+      cols: fallback.cols,
+      arrows: fallback.arrows,
+      deflectors: const [],
       isHandcrafted: true,
-      title: 'Double Seal',
+      title: 'Seal & Pivot',
     );
   }
 
   LevelData _handcraftedLevel7() {
-    // 6x6, 18 arrows, introduces Pivot arrows alongside standard/blocked lanes.
-    const arrows = [
-      // Top & left edge guards (strictly 2 opening moves: g0 & g2)
-      ArrowEntity(id: 'g0', row: 0, col: 2, direction: Direction.up),
-      ArrowEntity(id: 'g1', row: 0, col: 4, direction: Direction.left),
-      ArrowEntity(id: 'g2', row: 2, col: 0, direction: Direction.left),
-      ArrowEntity(id: 'g3', row: 4, col: 5, direction: Direction.left),
-      ArrowEntity(id: 'g4', row: 5, col: 2, direction: Direction.up),
-      // Pivot arrows initially rotated away from their open lanes
-      ArrowEntity(
-        id: 'g5',
-        row: 1,
-        col: 2,
-        direction: Direction.right,
-        type: ArrowType.pivot,
-      ),
-      ArrowEntity(
-        id: 'g6',
-        row: 2,
-        col: 3,
-        direction: Direction.down,
-        type: ArrowType.pivot,
-      ),
-      ArrowEntity(
-        id: 'g7',
-        row: 3,
-        col: 1,
-        direction: Direction.right,
-        type: ArrowType.pivot,
-      ),
-      // Supporting standard blockers
-      ArrowEntity(id: 'g8', row: 1, col: 4, direction: Direction.up),
-      ArrowEntity(id: 'g9', row: 2, col: 4, direction: Direction.up),
-      ArrowEntity(id: 'g10', row: 2, col: 1, direction: Direction.left),
-      ArrowEntity(id: 'g11', row: 3, col: 2, direction: Direction.left),
-      ArrowEntity(id: 'g12', row: 4, col: 2, direction: Direction.up),
-      ArrowEntity(id: 'g13', row: 4, col: 3, direction: Direction.up),
-      ArrowEntity(id: 'g14', row: 4, col: 4, direction: Direction.up),
-      ArrowEntity(id: 'g15', row: 3, col: 4, direction: Direction.up),
-      ArrowEntity(id: 'g16', row: 5, col: 4, direction: Direction.left),
-      ArrowEntity(id: 'g17', row: 1, col: 0, direction: Direction.down),
-    ];
-    return const LevelData(
+    // 6x6 gentle two-mechanic combo: Deflector Mirrors + Twin (no locks, no pivots).
+    for (var seedOffset = 0; seedOffset < 12; seedOffset++) {
+      final level = _searchBestCandidate(
+        levelNumber: 7,
+        rows: 6,
+        cols: 6,
+        targetCount: 16,
+        deflectorCount: 2,
+        twinPairCount: 1,
+        keyLockPairs: 0,
+        pivotCount: 0,
+        baseSeed: (7 + seedOffset * 31) * 7919,
+        strictMaxOpening: 2,
+        minDepth: 3,
+        minTraps: 1,
+      );
+      if (level.hasDeflectors && level.hasTwins) {
+        return LevelData(
+          levelNumber: 7,
+          rows: level.rows,
+          cols: level.cols,
+          arrows: level.arrows,
+          deflectors: level.deflectors,
+          isHandcrafted: true,
+          title: 'Mirror Twins',
+        );
+      }
+    }
+    final fallback = _searchBestCandidate(
       levelNumber: 7,
-      gridSize: 6,
-      arrows: arrows,
+      rows: 6,
+      cols: 6,
+      targetCount: 16,
+      deflectorCount: 2,
+      twinPairCount: 1,
+      keyLockPairs: 0,
+      pivotCount: 0,
+      baseSeed: 7 * 7919,
+      strictMaxOpening: 2,
+      minDepth: 3,
+      minTraps: 1,
+    );
+    return LevelData(
+      levelNumber: 7,
+      rows: fallback.rows,
+      cols: fallback.cols,
+      arrows: fallback.arrows,
+      deflectors: fallback.deflectors,
       isHandcrafted: true,
-      title: 'Pivot Twist',
+      title: 'Mirror Twins',
     );
   }
 
@@ -388,7 +377,7 @@ class LevelGenerator {
 
   /// Minimum critical-path dependency depth required for [levelNumber].
   int minDependencyDepthForLevel(int levelNumber) {
-    if (levelNumber <= 3) return 0;
+    if (levelNumber <= 5) return 0;
     if (levelNumber <= 7) return 3;
     if (levelNumber <= 14) return 4;
     return 5;
@@ -396,13 +385,14 @@ class LevelGenerator {
 
   /// Maximum allowed turn-1 escapable moves for [levelNumber].
   int maxOpeningMovesForLevel(int levelNumber) {
-    if (levelNumber <= 3) return 4;
+    if (levelNumber <= 5) return 4;
     return 2;
   }
 
   /// Minimum decoy/trap arrows required when a board includes deflectors or twins.
   int minTrapCountForLevel(int levelNumber, {required bool hasMechanics}) {
-    if (levelNumber < 4 || !hasMechanics) return 0;
+    if (levelNumber < 6 || !hasMechanics) return 0;
+    if (levelNumber == 7) return 1;
     return 2;
   }
 

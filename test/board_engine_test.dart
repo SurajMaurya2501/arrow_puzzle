@@ -343,40 +343,83 @@ void main() {
       final l6 = generator.generateLevel(6);
       final l7 = generator.generateLevel(7);
 
+      // Level 1: Standard arrows only (4x4).
       expect(l1.gridSize, 4);
       expect(l1.arrows.length, inInclusiveRange(5, 6));
-      expect(l2.arrows.length, inInclusiveRange(8, 10));
-      expect(
-        BoardEngine.fromLevel(l2).findEscapableArrows().length,
-        lessThanOrEqualTo(4),
-      );
+      expect(l1.hasKeyLock, isFalse);
+      expect(l1.hasPivots, isFalse);
+      expect(l1.hasDeflectors, isFalse);
+      expect(l1.hasTwins, isFalse);
+
+      // Level 2: Key & Lock ONLY (5x5, 1 pair).
+      expect(l2.gridSize, 5);
+      expect(l2.hasKeyLock, isTrue);
+      expect(l2.hasPivots, isFalse);
+      expect(l2.hasDeflectors, isFalse);
+      expect(l2.hasTwins, isFalse);
+      expect(l2.arrows.where((a) => a.type == ArrowType.key).length, 1);
+      expect(l2.arrows.where((a) => a.type == ArrowType.locked).length, 1);
+
+      // Level 3: Pivot arrows ONLY (5x5, 1-2 pivots).
       expect(l3.gridSize, 5);
-      expect(l3.arrows.length, inInclusiveRange(12, 14));
+      expect(l3.hasKeyLock, isFalse);
+      expect(l3.hasPivots, isTrue);
+      expect(l3.hasDeflectors, isFalse);
+      expect(l3.hasTwins, isFalse);
+      expect(
+        l3.arrows.where((a) => a.type == ArrowType.pivot).length,
+        inInclusiveRange(1, 2),
+      );
+
+      // Level 4: Deflector Mirror ONLY (5x5, 1 mirror with clean bounce exit).
       expect(l4.gridSize, 5);
-      expect(l4.arrows.length, inInclusiveRange(14, 16));
-      expect(l5.gridSize, 6);
-      expect(l5.hasKeyLock, isTrue);
-      expect(l5.hasDeflectors, isTrue);
+      expect(l4.hasKeyLock, isFalse);
+      expect(l4.hasPivots, isFalse);
+      expect(l4.hasDeflectors, isTrue);
+      expect(l4.hasTwins, isFalse);
+      expect(l4.deflectors.length, 1);
+      final l4Engine = BoardEngine.fromLevel(l4);
+      final l4BounceExits = l4Engine.activeArrows.where((a) {
+        final trace = l4Engine.traceRay(a);
+        return trace.isClear && trace.bounceWaypoints.isNotEmpty;
+      });
+      expect(l4BounceExits, isNotEmpty);
+
+      // Level 5: Twin Arrows ONLY (5x5, 1 pair).
+      expect(l5.gridSize, 5);
+      expect(l5.hasKeyLock, isFalse);
+      expect(l5.hasPivots, isFalse);
+      expect(l5.hasDeflectors, isFalse);
+      expect(l5.hasTwins, isTrue);
+      expect(l5.arrows.where((a) => a.isTwin).length, 2);
+
+      // Level 6: Two-mechanic combo — Key/Lock + Pivot (6x6).
       expect(l6.gridSize, 6);
       expect(l6.hasKeyLock, isTrue);
-      expect(l6.hasDeflectors, isTrue);
-      expect(l7.gridSize, 6);
-      expect(l7.hasPivots, isTrue);
+      expect(l6.hasPivots, isTrue);
+      expect(l6.hasDeflectors, isFalse);
+      expect(l6.hasTwins, isFalse);
 
-      // Levels 1-3 allow 2-4 valid opening moves for onboarding.
-      for (var lvl = 1; lvl <= 3; lvl++) {
+      // Level 7: Two-mechanic combo — Deflector + Twin (6x6).
+      expect(l7.gridSize, 6);
+      expect(l7.hasKeyLock, isFalse);
+      expect(l7.hasPivots, isFalse);
+      expect(l7.hasDeflectors, isTrue);
+      expect(l7.hasTwins, isTrue);
+
+      // Intro levels 1-5 relax bottleneck rule (1-4 opening moves allowed) and are solvable.
+      for (var lvl = 1; lvl <= 5; lvl++) {
         final metrics = generator.evaluateLevel(generator.generateLevel(lvl));
         expect(metrics.isSolvable, isTrue);
         expect(
           metrics.openingMoves,
-          inInclusiveRange(2, 4),
-          reason: 'Onboarding level $lvl should have 2-4 starting moves',
+          inInclusiveRange(1, 4),
+          reason: 'Onboarding level $lvl should have 1-4 starting moves',
         );
       }
 
-      // Levels 4-7 enforce strict opening bottlenecks, depth >= 3, and
-      // >= 2 mirror/twin traps whenever those mechanics are present.
-      for (var lvl = 4; lvl <= 7; lvl++) {
+      // Levels 6-7 enforce strict opening bottlenecks and depth >= 3.
+      for (var lvl = 6; lvl <= 7; lvl++) {
         final data = generator.generateLevel(lvl);
         final metrics = generator.evaluateLevel(data);
         expect(metrics.isSolvable, isTrue);
@@ -390,13 +433,6 @@ void main() {
           greaterThanOrEqualTo(3),
           reason: 'Level $lvl should have dependency depth >= 3',
         );
-        if (data.hasDeflectors || data.hasTwins) {
-          expect(
-            metrics.totalTrapCount,
-            greaterThanOrEqualTo(2),
-            reason: 'Level $lvl should include at least 2 decoy traps',
-          );
-        }
       }
     });
 

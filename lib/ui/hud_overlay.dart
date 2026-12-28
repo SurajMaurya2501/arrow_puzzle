@@ -228,7 +228,44 @@ class _HudOverlayState extends State<HudOverlay> {
                   ),
 
                   // Bottom action bar (Undo, Hint, Restart, Theme, Sound)
-                  _BottomDock(game: game, hud: hud),
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox(
+                        height: 34,
+                        child: Center(
+                          child: AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 220),
+                            transitionBuilder: (child, anim) => FadeTransition(
+                              opacity: anim,
+                              child: SlideTransition(
+                                position: Tween<Offset>(
+                                  begin: const Offset(0, 0.25),
+                                  end: Offset.zero,
+                                ).animate(CurvedAnimation(
+                                  parent: anim,
+                                  curve: Curves.easeOutCubic,
+                                )),
+                                child: child,
+                              ),
+                            ),
+                            child: hud.spotlightHint != null
+                                ? _SpotlightPill(
+                                    key: ValueKey(hud.spotlightHint),
+                                    palette: palette,
+                                    text: hud.spotlightHint!,
+                                    mechanicKey: hud.spotlightMechanic,
+                                  )
+                                : const SizedBox.shrink(
+                                    key: ValueKey('empty_spotlight'),
+                                  ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      _BottomDock(game: game, hud: hud),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -367,6 +404,78 @@ class _ComboSlot extends StatelessWidget {
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SpotlightPill extends StatelessWidget {
+  final ArrowPalette palette;
+  final String text;
+  final String? mechanicKey;
+
+  const _SpotlightPill({
+    super.key,
+    required this.palette,
+    required this.text,
+    this.mechanicKey,
+  });
+
+  Color _accentColor() {
+    final theme = palette.theme;
+    return switch (mechanicKey) {
+      'key_lock' => theme.keyArrowColor,
+      'pivot' => theme.pivotArrowColor,
+      'deflector' => theme.deflectorColor,
+      'twin' => theme.twinLinkColor,
+      _ => palette.accent,
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = _accentColor();
+    return IgnorePointer(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 5),
+        decoration: BoxDecoration(
+          color: palette.surface,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: accent.withValues(alpha: 0.45),
+            width: 1.2,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: accent.withValues(alpha: palette.isDark ? 0.22 : 0.16),
+              blurRadius: 12,
+              spreadRadius: 0.5,
+            ),
+          ],
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 7,
+              height: 7,
+              decoration: BoxDecoration(
+                color: accent,
+                shape: BoxShape.circle,
+              ),
+            ),
+            const SizedBox(width: 7),
+            Text(
+              text,
+              style: TextStyle(
+                color: palette.ink,
+                fontSize: 12.2,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0.1,
+              ),
+            ),
+          ],
         ),
       ),
     );

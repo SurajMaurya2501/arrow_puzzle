@@ -27,6 +27,8 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
   bool isEscaping = false;
   bool isHinted = false;
   bool _hintRequiresRotation = false;
+  bool isSpotlighted = false;
+  Color? _spotlightColor;
   double _animTime = 0;
   double _visualAngle;
   double _targetAngle;
@@ -155,6 +157,12 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
   void setHint(bool hinted, {bool requiresRotation = false}) {
     isHinted = hinted;
     _hintRequiresRotation = requiresRotation;
+  }
+
+  /// Displays a soft first-encounter spotlight breathing ring around the arrow.
+  void setSpotlight(bool active, {Color? color}) {
+    isSpotlighted = active;
+    _spotlightColor = color;
   }
 
   /// Launches the arrow off-board using `Curves.easeInCubic`.
@@ -424,6 +432,19 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
   void render(Canvas canvas) {
     final half = cellSize * 0.5;
     final center = Offset(half, half);
+
+    // Soft first-encounter spotlight breathing ring (subtle onboarding polish).
+    if (isSpotlighted && !isEscaping && !isHinted) {
+      final pulse = 0.5 + 0.5 * math.sin(_animTime * 3.4);
+      final ringColor = _spotlightColor ?? palette.accent;
+      _fillPaint.color = ringColor.withValues(alpha: 0.08 + pulse * 0.14);
+      canvas.drawCircle(center, cellSize * (0.39 + pulse * 0.08), _fillPaint);
+
+      _glowPaint
+        ..color = ringColor.withValues(alpha: 0.40 + pulse * 0.45)
+        ..strokeWidth = (cellSize * (0.038 + pulse * 0.012)).clamp(1.8, 3.2);
+      canvas.drawCircle(center, cellSize * (0.41 + pulse * 0.07), _glowPaint);
+    }
 
     // Subtle hint breathing halo behind the arrow.
     if (isHinted && !isEscaping) {

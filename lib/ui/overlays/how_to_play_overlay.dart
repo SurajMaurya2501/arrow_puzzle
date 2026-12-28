@@ -27,40 +27,35 @@ const List<_GuideSlideData> _kGuideSlides = [
   _GuideSlideData(
     key: 'standard',
     title: 'Clear the Path',
-    description:
-        'Tap an arrow only when its path to the edge is completely open.',
+    description: 'Tap an arrow with an open path to escape.',
     badgeLabel: 'BASICS',
     index: 0,
   ),
   _GuideSlideData(
     key: 'key_lock',
     title: 'Key & Lock',
-    description:
-        'Free the Key arrow first to unlock its matching Locked arrow.',
+    description: 'Free the Key arrow first to unlock its pair.',
     badgeLabel: 'MECHANIC',
     index: 1,
   ),
   _GuideSlideData(
     key: 'pivot',
     title: 'Pivot Arrows',
-    description:
-        'Tap to rotate 90° without losing a heart—align the path, then escape.',
+    description: 'Tap to rotate 90° safely, then escape.',
     badgeLabel: 'MECHANIC',
     index: 2,
   ),
   _GuideSlideData(
     key: 'deflector',
     title: 'Deflector Mirrors',
-    description:
-        'Arrows bounce 90° off mirrors. Trace the full turned path before tapping.',
+    description: 'Arrows bounce 90° off angled mirrors.',
     badgeLabel: 'MECHANIC',
     index: 3,
   ),
   _GuideSlideData(
     key: 'twin',
     title: 'Twin Arrows',
-    description:
-        'Linked pairs launch together. Both paths must be clear, or you lose a heart.',
+    description: 'Linked pairs launch together when both are clear.',
     badgeLabel: 'MECHANIC',
     index: 4,
   ),

@@ -58,6 +58,8 @@ class HudSnapshot {
   final bool isDeadlocked;
   final String? gameOverReason;
   final String? statusBanner;
+  final String? spotlightHint;
+  final String? spotlightMechanic;
   final int bonusTimePulse;
   final int mistakesMade;
   final int hintsUsed;
@@ -124,6 +126,8 @@ class HudSnapshot {
     this.isDeadlocked = false,
     this.gameOverReason,
     this.statusBanner,
+    this.spotlightHint,
+    this.spotlightMechanic,
     this.bonusTimePulse = 0,
     this.mistakesMade = 0,
     this.hintsUsed = 0,
@@ -395,6 +399,9 @@ class ArrowFlowGame extends FlameGame {
   HintSuggestion? _activeHint;
   String? _statusBanner;
   double _statusBannerTimer = 0;
+  String? _spotlightMechanic;
+  String? _spotlightArrowId;
+  String? _spotlightHint;
   String? _pulsingTwinGroupId;
   double _twinPulseAlpha = 0;
   double _elapsedTime = 0;
@@ -637,6 +644,76 @@ class ArrowFlowGame extends FlameGame {
     _pendingMechanicQueue.clear();
     pendingMechanicTipNotifier.value = null;
     _isGuidePaused = false;
+    _activateSpotlightForMechanic(mechanicKey);
+    _publishSnapshot();
+  }
+
+  void _activateSpotlightForMechanic(String mechanicKey) {
+    _clearSpotlight();
+    final engine = _engine;
+    if (engine == null || !_isPlaying || _isDailyPuzzle) return;
+
+    ArrowEntity? target;
+    String? hintText;
+    Color? color;
+
+    switch (mechanicKey) {
+      case 'key_lock':
+        for (final arrow in engine.activeArrows) {
+          if (arrow.type == ArrowType.key) {
+            target = arrow;
+            break;
+          }
+        }
+        hintText = 'Tap the Key first';
+        color = _palette.theme.keyArrowColor;
+      case 'pivot':
+        for (final arrow in engine.activeArrows) {
+          if (arrow.type == ArrowType.pivot) {
+            target = arrow;
+            break;
+          }
+        }
+        hintText = 'Tap to rotate';
+        color = _palette.theme.pivotArrowColor;
+      case 'deflector':
+        for (final arrow in engine.activeArrows) {
+          final trace = engine.traceRay(arrow);
+          if (trace.isClear && trace.bounceWaypoints.isNotEmpty) {
+            target = arrow;
+            break;
+          }
+        }
+        hintText = 'Watch the bounce';
+        color = _palette.theme.deflectorColor;
+      case 'twin':
+        for (final arrow in engine.activeArrows) {
+          if (arrow.isTwin && engine.canEscape(arrow)) {
+            target = arrow;
+            break;
+          }
+        }
+        target ??= engine.activeArrows
+            .cast<ArrowEntity?>()
+            .firstWhere((a) => a != null && a.isTwin, orElse: () => null);
+        hintText = 'Both fly together';
+        color = _palette.theme.twinLinkColor;
+    }
+
+    if (target == null || hintText == null) return;
+    _spotlightMechanic = mechanicKey;
+    _spotlightArrowId = target.id;
+    _spotlightHint = hintText;
+    _arrowComponents[target.id]?.setSpotlight(true, color: color);
+  }
+
+  void _clearSpotlight() {
+    if (_spotlightArrowId != null) {
+      _arrowComponents[_spotlightArrowId]?.setSpotlight(false);
+    }
+    _spotlightMechanic = null;
+    _spotlightArrowId = null;
+    _spotlightHint = null;
   }
 
   void _checkFirstEncounterMechanics(LevelData level) {
@@ -677,6 +754,7 @@ class ArrowFlowGame extends FlameGame {
     _dailyDateKey = null;
     _pendingMechanicQueue.clear();
     pendingMechanicTipNotifier.value = null;
+    _clearSpotlight();
     _activeHint = null;
     overlays.remove(overlayHud);
     overlays.remove(overlayWin);
@@ -1069,6 +1147,7 @@ class ArrowFlowGame extends FlameGame {
     _isNewBestStars = false;
     feedback.resetCombo();
     _activeHint = null;
+    _clearSpotlight();
     _isDeadlocked = false;
     _gameOverReason = null;
     _pulsingTwinGroupId = null;
@@ -1118,16 +1197,6 @@ class ArrowFlowGame extends FlameGame {
     }
 
     if (markPlaying && !_isDailyPuzzle) {
-      final levelNumber = level.levelNumber;
-      if (_currentLevel!.hasDeflectors && levelNumber <= 6) {
-        _showBanner('Arrows bounce off angled Deflector mirrors');
-      } else if (_currentLevel!.hasTwins && levelNumber <= 9) {
-        _showBanner('Linked Twin arrows must both have clear paths');
-      } else if (levelNumber == 5 && _currentLevel!.hasKeyLock) {
-        _showBanner('Clear the Key arrow to unlock matching locks');
-      } else if (levelNumber == 7 && _currentLevel!.hasPivots) {
-        _showBanner('Tap Pivot arrows to rotate safely');
-      }
       _checkFirstEncounterMechanics(_currentLevel!);
     } else if (markPlaying && _isDailyPuzzle) {
       _checkFirstEncounterMechanics(_currentLevel!);
@@ -1194,6 +1263,18 @@ class ArrowFlowGame extends FlameGame {
           final trace = result.escapeTraces[a.id];
           return trace != null && trace.bounceWaypoints.isNotEmpty;
         });
+
+        // Dismiss first-encounter spotlight once the mechanic is used.
+        if (_spotlightMechanic == 'key_lock' &&
+            clearedList.any((a) => a.type == ArrowType.key)) {
+          _clearSpotlight();
+        } else if (_spotlightMechanic == 'deflector' && isDeflectorBoost) {
+          _clearSpotlight();
+        } else if (_spotlightMechanic == 'twin' && isTwinEscape) {
+          _clearSpotlight();
+        } else if (_spotlightMechanic == 'pivot' && isPivotEscape) {
+          _clearSpotlight();
+        }
         final isRocketEscape = isFinalArrow || _combo >= 8 || isDeflectorBoost;
         unawaited(
           feedback.playArrowEscape(
@@ -1307,6 +1388,9 @@ class ArrowFlowGame extends FlameGame {
       case TapOutcomeKind.rotated:
         final updated = result.updatedArrow!;
         comp.rotateTo(updated);
+        if (_spotlightMechanic == 'pivot') {
+          _clearSpotlight();
+        }
         if (_activeHint?.arrow.id == arrowId && _engine!.canEscape(updated)) {
           comp.setHint(true, requiresRotation: false);
           _activeHint = HintSuggestion(arrow: updated, requiresRotation: false);
@@ -1668,6 +1752,7 @@ class ArrowFlowGame extends FlameGame {
     _isNewBestStars = false;
     feedback.resetCombo();
     _activeHint = null;
+    _clearSpotlight();
     _isDeadlocked = false;
     _gameOverReason = null;
     _pulsingTwinGroupId = null;
@@ -1802,6 +1887,8 @@ class ArrowFlowGame extends FlameGame {
       isDeadlocked: _isDeadlocked,
       gameOverReason: _gameOverReason,
       statusBanner: _statusBanner,
+      spotlightHint: _spotlightHint,
+      spotlightMechanic: _spotlightMechanic,
       bonusTimePulse: _bonusTimePulse,
       mistakesMade: _mistakesMade,
       hintsUsed: _hintsUsed,
