@@ -207,8 +207,14 @@ class StorageService {
   static const _kCompletedDailyDates = 'af_completed_daily_dates';
   static const _kDailyStars = 'af_daily_stars';
   static const _kLongestDailyStreak = 'af_longest_daily_streak';
+  static const _kDailyStreakCount = 'dailyStreakCount';
+  static const _kLastDailyCompletedDate = 'lastDailyCompletedDate';
   static const _kTotalArrowsCleared = 'af_total_arrows_cleared';
   static const _kLongestFlowCombo = 'af_longest_flow_combo';
+  static const _kFlawlessLevelsCleared = 'af_flawless_levels_cleared';
+  static const _kBossLevelsCleared = 'af_boss_levels_cleared';
+  static const _kClaimedMilestoneIds = 'af_claimed_milestone_ids';
+  static const _kNotifiedMilestoneIds = 'af_notified_milestone_ids';
   static const _kRemindersEnabled = 'af_reminders_enabled';
   static const _kReminderFrequency = 'af_reminder_frequency';
   static const _kHasPromptedReminders = 'af_has_prompted_reminders';
@@ -475,23 +481,105 @@ class StorageService {
   bool isDailyCompleted(String dateKey) =>
       completedDailyDates.contains(dateKey);
 
-  /// Active daily streak computed cleanly from [completedDailyDates].
+  /// Last completed daily puzzle date formatted as `'YYYY-MM-DD'`.
+  String? get lastDailyCompletedDate {
+    final raw = _prefs?.getString(_kLastDailyCompletedDate);
+    if (raw == null || raw.isEmpty) return null;
+    return DailyPuzzleService.parseDateKey(raw) != null ? raw : null;
+  }
+
+  /// Raw persisted daily streak count (`0` when inactive or never played).
+  int get storedDailyStreakCount => _prefs?.getInt(_kDailyStreakCount) ?? 0;
+
+  /// Active daily streak relative to [now] (defaults to local device date).
+  /// Returns `0` if [lastDailyCompletedDate] is older than yesterday.
+  int getActiveDailyStreak({DateTime? now}) {
+    final lastKey = lastDailyCompletedDate;
+    if (lastKey != null) {
+      final lastDate = DailyPuzzleService.parseDateKey(lastKey);
+      if (lastDate == null) return 0;
+      final today = DailyPuzzleService.normalizeDate(now ?? DateTime.now());
+      final yesterday = DateTime(today.year, today.month, today.day - 1);
+      final isToday = lastDate.year == today.year &&
+          lastDate.month == today.month &&
+          lastDate.day == today.day;
+      final isYesterday = lastDate.year == yesterday.year &&
+          lastDate.month == yesterday.month &&
+          lastDate.day == yesterday.day;
+      if (isToday || isYesterday) {
+        return storedDailyStreakCount;
+      }
+      return 0;
+    }
+    return DailyPuzzleService.computeCurrentStreak(
+      completedDailyDates,
+      now: now,
+    );
+  }
+
+  /// Active daily streak. Uses [dailyStreakCount] + [lastDailyCompletedDate]
+  /// when present, and falls back to [completedDailyDates] history.
   /// Keeps the streak alive if yesterday was completed and today is unplayed.
-  int get currentDailyStreak =>
-      DailyPuzzleService.computeCurrentStreak(completedDailyDates);
+  int get currentDailyStreak => getActiveDailyStreak();
 
   /// All-time longest daily streak across history.
   int get longestDailyStreak {
     final computed =
         DailyPuzzleService.computeLongestStreak(completedDailyDates);
     final stored = _prefs?.getInt(_kLongestDailyStreak) ?? 0;
-    return computed > stored ? computed : stored;
+    final current = storedDailyStreakCount;
+    var best = computed > stored ? computed : stored;
+    if (current > best) best = current;
+    return best;
   }
 
   /// Records a completed Daily Puzzle date and updates best stars + streak.
+  ///
+  /// Streak rules:
+  /// - If [lastDailyCompletedDate] is already [dateKey], keep streak unchanged.
+  /// - If [lastDailyCompletedDate] was yesterday relative to [dateKey],
+  ///   increment `dailyStreakCount += 1`.
+  /// - Otherwise (gap of 2+ days or first time), reset `dailyStreakCount = 1`.
+  ///
   /// Returns `true` when [stars] is a new personal best for that date.
   Future<bool> recordDailyCompletion(String dateKey, int stars) async {
     final clamped = stars.clamp(1, 3);
+
+    final completedDate = DailyPuzzleService.parseDateKey(dateKey);
+    if (completedDate != null) {
+      final prevKey = lastDailyCompletedDate;
+      final prevDate =
+          prevKey != null ? DailyPuzzleService.parseDateKey(prevKey) : null;
+      final prevCount = storedDailyStreakCount;
+
+      int nextStreak;
+      if (prevDate != null && prevKey == dateKey) {
+        nextStreak = prevCount > 0 ? prevCount : 1;
+      } else if (prevDate != null) {
+        final expectedYesterday = DateTime(
+          completedDate.year,
+          completedDate.month,
+          completedDate.day - 1,
+        );
+        final wasYesterday = prevDate.year == expectedYesterday.year &&
+            prevDate.month == expectedYesterday.month &&
+            prevDate.day == expectedYesterday.day;
+        nextStreak = wasYesterday ? (prevCount + 1) : 1;
+      } else {
+        nextStreak = 1;
+      }
+
+      // Only advance lastDailyCompletedDate if not overwriting with an older date.
+      if (prevDate == null || !completedDate.isBefore(prevDate)) {
+        await _prefs?.setInt(_kDailyStreakCount, nextStreak);
+        await _prefs?.setString(_kLastDailyCompletedDate, dateKey);
+      }
+
+      final storedLongest = _prefs?.getInt(_kLongestDailyStreak) ?? 0;
+      if (nextStreak > storedLongest) {
+        await _prefs?.setInt(_kLongestDailyStreak, nextStreak);
+      }
+    }
 
     final dates = completedDailyDates.toSet();
     final isNewDate = dates.add(dateKey);
@@ -558,6 +646,50 @@ class StorageService {
   Future<void> recordFlowCombo(int combo) async {
     if (combo <= longestFlowCombo) return;
     await _prefs?.setInt(_kLongestFlowCombo, combo);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Offline Milestone Counters & Claims
+  // ---------------------------------------------------------------------------
+
+  /// Total levels cleared without making a single mistake.
+  int get flawlessLevelsCleared => _prefs?.getInt(_kFlawlessLevelsCleared) ?? 0;
+
+  /// Total Boss / Master levels cleared.
+  int get bossLevelsCleared => _prefs?.getInt(_kBossLevelsCleared) ?? 0;
+
+  /// Milestone IDs whose coin rewards have already been claimed.
+  Set<String> get claimedMilestoneIds {
+    final stored = _prefs?.getStringList(_kClaimedMilestoneIds);
+    if (stored == null || stored.isEmpty) return <String>{};
+    return stored.toSet();
+  }
+
+  /// Milestone IDs for which the unlock toast has already been shown.
+  Set<String> get notifiedMilestoneIds {
+    final stored = _prefs?.getStringList(_kNotifiedMilestoneIds);
+    if (stored == null || stored.isEmpty) return <String>{};
+    return stored.toSet();
+  }
+
+  Future<void> incrementFlawlessLevelsCleared() async {
+    final next = flawlessLevelsCleared + 1;
+    await _prefs?.setInt(_kFlawlessLevelsCleared, next);
+  }
+
+  Future<void> incrementBossLevelsCleared() async {
+    final next = bossLevelsCleared + 1;
+    await _prefs?.setInt(_kBossLevelsCleared, next);
+  }
+
+  Future<void> markMilestoneClaimed(String milestoneId) async {
+    final updated = claimedMilestoneIds..add(milestoneId);
+    await _prefs?.setStringList(_kClaimedMilestoneIds, updated.toList());
+  }
+
+  Future<void> markMilestoneNotified(String milestoneId) async {
+    final updated = notifiedMilestoneIds..add(milestoneId);
+    await _prefs?.setStringList(_kNotifiedMilestoneIds, updated.toList());
   }
 
   // ---------------------------------------------------------------------------

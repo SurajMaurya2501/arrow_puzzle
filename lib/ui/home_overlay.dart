@@ -12,6 +12,7 @@ import 'home_background_painter.dart';
 import 'overlays/arrow_shop_overlay.dart';
 import 'overlays/daily_calendar_overlay.dart';
 import 'overlays/how_to_play_overlay.dart';
+import 'overlays/milestones_overlay.dart';
 import 'overlays/stats_overlay.dart';
 import 'widgets/animated_theme_background.dart';
 import 'widgets/settings_sheet.dart';
@@ -193,6 +194,15 @@ class _HomeOverlayState extends State<HomeOverlay>
     );
   }
 
+  void _openMilestones() {
+    if (_isExiting || _isGuideOpen) return;
+    HapticFeedback.selectionClick();
+    showMilestonesOverlay(
+      context: context,
+      game: widget.game,
+    );
+  }
+
   void _openLevelSelect(HudSnapshot hud) {
     HapticFeedback.selectionClick();
     showModalBottomSheet<void>(
@@ -315,6 +325,36 @@ class _HomeOverlayState extends State<HomeOverlay>
                             Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
+                                Stack(
+                                  clipBehavior: Clip.none,
+                                  children: [
+                                    _UtilityIconButton(
+                                      palette: palette,
+                                      icon: Icons.workspace_premium_rounded,
+                                      tooltip: 'Milestones',
+                                      active: true,
+                                      onTap: _openMilestones,
+                                    ),
+                                    if (hud.hasUnclaimedMilestones)
+                                      Positioned(
+                                        right: 6,
+                                        top: 6,
+                                        child: Container(
+                                          width: 8,
+                                          height: 8,
+                                          decoration: BoxDecoration(
+                                            color: palette.starGold,
+                                            shape: BoxShape.circle,
+                                            border: Border.all(
+                                              color: palette.surface,
+                                              width: 1.4,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                                const SizedBox(width: 8),
                                 _UtilityIconButton(
                                   palette: palette,
                                   icon: Icons.help_outline_rounded,
@@ -848,9 +888,7 @@ class _HomeBottomDock extends StatelessWidget {
               label: 'Daily',
               accentIcon: isDailyCompleted,
               showDot: !isDailyCompleted,
-              badgeText: isDailyCompleted && dailyStreak > 0
-                  ? '🔥$dailyStreak'
-                  : null,
+              streakCount: dailyStreak,
               onTap: onDaily,
             ),
           ),
@@ -882,7 +920,7 @@ class _HomeDockTab extends StatelessWidget {
   final String label;
   final bool accentIcon;
   final bool showDot;
-  final String? badgeText;
+  final int? streakCount;
   final VoidCallback onTap;
 
   const _HomeDockTab({
@@ -891,7 +929,7 @@ class _HomeDockTab extends StatelessWidget {
     required this.label,
     this.accentIcon = false,
     this.showDot = false,
-    this.badgeText,
+    this.streakCount,
     required this.onTap,
   });
 
@@ -929,26 +967,34 @@ class _HomeDockTab extends StatelessWidget {
                         ),
                       ),
                     ),
-                  if (badgeText != null)
+                  if (streakCount != null)
                     Positioned(
-                      right: -14,
-                      top: -6,
+                      right: -24,
+                      top: -7,
                       child: Container(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 4,
-                          vertical: 1,
+                          horizontal: 5,
+                          vertical: 1.5,
                         ),
                         decoration: BoxDecoration(
-                          color: palette.surfaceElevated,
-                          borderRadius: BorderRadius.circular(8),
+                          color: streakCount! > 0
+                              ? const Color(0xFFF59E0B).withValues(
+                                  alpha: palette.isDark ? 0.20 : 0.16,
+                                )
+                              : palette.surfaceElevated.withValues(alpha: 0.90),
+                          borderRadius: BorderRadius.circular(10),
                           border: Border.all(
-                            color: palette.starGold.withValues(alpha: 0.55),
+                            color: streakCount! > 0
+                                ? const Color(0xFFF59E0B).withValues(alpha: 0.58)
+                                : palette.boardBorder,
                           ),
                         ),
                         child: Text(
-                          badgeText!,
+                          '🔥 $streakCount',
                           style: TextStyle(
-                            color: palette.starGold,
+                            color: streakCount! > 0
+                                ? const Color(0xFFFBBF24)
+                                : palette.inkSubtle,
                             fontSize: 9,
                             fontWeight: FontWeight.w700,
                             fontFeatures: const [FontFeature.tabularFigures()],

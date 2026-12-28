@@ -4,7 +4,9 @@ import 'dart:ui';
 
 import 'package:flame/components.dart';
 import 'package:flame/game.dart';
+import 'package:flutter/animation.dart' show Curves;
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show HapticFeedback;
 
 import '../theme/arrow_skins.dart';
 import '../theme/palette.dart';
@@ -19,6 +21,7 @@ import 'logic/level_generator.dart';
 import 'logic/star_rating.dart';
 import 'services/economy_service.dart';
 import 'services/feedback_service.dart';
+import 'services/milestone_service.dart';
 import 'services/notification_service.dart';
 import 'services/storage_service.dart';
 
@@ -98,6 +101,8 @@ class HudSnapshot {
   final int lastCoinsEarned;
   final List<String> unlockedArrowSkins;
   final String equippedArrowSkinId;
+  final List<Milestone> milestones;
+  final bool hasUnclaimedMilestones;
 
   const HudSnapshot({
     required this.levelNumber,
@@ -172,6 +177,8 @@ class HudSnapshot {
     this.lastCoinsEarned = 0,
     this.unlockedArrowSkins = const ['classic_slate'],
     this.equippedArrowSkinId = 'classic_slate',
+    this.milestones = const [],
+    this.hasUnclaimedMilestones = false,
   });
 
   int get arrowsCleared => math.max(0, totalArrows - remainingArrows);
@@ -180,8 +187,31 @@ class HudSnapshot {
       totalArrows == 0 ? 1.0 : ((totalArrows - remainingArrows) / totalArrows).clamp(0.0, 1.0);
 }
 
+/// Lightweight transient state for a single 5×+ Flow Combo radial ripple
+/// rendered in one pass inside [_BoardSurfaceComponent].
+class ComboRipple {
+  final Offset origin;
+  final Color color;
+  final double duration;
+  final double delay;
+  double age = 0.0;
+
+  ComboRipple({
+    required this.origin,
+    required this.color,
+    this.duration = 0.45,
+    this.delay = 0.0,
+  });
+
+  bool get isExpired => age >= delay + duration;
+
+  /// Normalized animation progress in `[0.0, 1.0]`, or negative while delayed.
+  double get progress => (age - delay) / duration;
+}
+
 /// Renders the minimalist paper board surface, subtle corner shadow, grid dots,
-/// and optional calm hint ray preview on the Flame Canvas.
+/// 5×+ Flow Combo radial ripples, and optional calm hint ray preview on the
+/// Flame Canvas.
 class _BoardSurfaceComponent extends PositionComponent {
   final ArrowFlowGame gameRef;
 
@@ -189,6 +219,8 @@ class _BoardSurfaceComponent extends PositionComponent {
   final Paint _bgPaint = Paint()..style = PaintingStyle.fill;
   final Paint _borderPaint = Paint()..style = PaintingStyle.stroke;
   final Paint _dotPaint = Paint()..style = PaintingStyle.fill;
+  final Paint _rippleWavePaint = Paint()..style = PaintingStyle.fill;
+  final Paint _rippleRingPaint = Paint()..style = PaintingStyle.stroke;
   final Paint _rayPaint = Paint()
     ..style = PaintingStyle.stroke
     ..strokeCap = StrokeCap.round
@@ -242,6 +274,30 @@ class _BoardSurfaceComponent extends PositionComponent {
 
     final engine = gameRef.engine;
     if (engine == null) return;
+
+    // 5×+ Flow Combo radial chain ripples, clipped cleanly inside the board.
+    final ripples = gameRef.comboRipples;
+    if (ripples.isNotEmpty) {
+      final maxRadius = math.max(rect.width, rect.height) * 0.72;
+      canvas.save();
+      canvas.clipRRect(outer);
+      for (final ripple in ripples) {
+        final rawT = ripple.progress;
+        if (rawT < 0.0 || rawT > 1.0) continue;
+        final eased = Curves.easeOutCubic.transform(rawT);
+        final alpha = 0.35 * (1.0 - eased);
+        final r = gameRef.cellSize * 0.35 + maxRadius * eased;
+
+        _rippleWavePaint.color = ripple.color.withValues(alpha: alpha * 0.36);
+        canvas.drawCircle(ripple.origin, r, _rippleWavePaint);
+
+        _rippleRingPaint
+          ..color = ripple.color.withValues(alpha: alpha)
+          ..strokeWidth = (2.8 - 1.4 * eased).clamp(1.2, 2.8);
+        canvas.drawCircle(ripple.origin, r, _rippleRingPaint);
+      }
+      canvas.restore();
+    }
 
     final cell = gameRef.cellSize;
     final dotR = (cell * 0.042).clamp(1.6, 3.0);
@@ -443,6 +499,9 @@ class ArrowFlowGame extends FlameGame {
   String? _pulsingTwinGroupId;
   double _twinPulseAlpha = 0;
   double _elapsedTime = 0;
+  final List<ComboRipple> _comboRipples = [];
+  List<Milestone> _cachedMilestones = const [];
+  double _milestoneToastTimer = 0;
 
   // Layout geometry computed dynamically in _recomputeLayout().
   Rect _boardRect = Rect.zero;
@@ -467,6 +526,10 @@ class ArrowFlowGame extends FlameGame {
   /// immediately (e.g., on a 5x+ Flow Combo or level win).
   final ValueNotifier<int> seasonalFlybyTriggerNotifier =
       ValueNotifier<int>(0);
+
+  /// Reactive toast notification for newly unlocked offline milestones.
+  final ValueNotifier<Milestone?> milestoneToastNotifier =
+      ValueNotifier<Milestone?>(null);
 
   ArrowFlowGame({
     LevelGenerator? levelGenerator,
@@ -497,6 +560,7 @@ class ArrowFlowGame extends FlameGame {
   int get parMoves => _parMoves;
   String? get pulsingTwinGroupId => _pulsingTwinGroupId;
   double get twinPulseAlpha => _twinPulseAlpha;
+  List<ComboRipple> get comboRipples => _comboRipples;
 
   @override
   Color backgroundColor() => const Color(0x00000000);
@@ -520,6 +584,7 @@ class ArrowFlowGame extends FlameGame {
     _syncDailyAndPersonalStatsFromStorage();
     _syncReminderPrefsFromStorage();
     _syncEconomyAndSkinsFromStorage();
+    _syncMilestonesFromStorage();
     _savedBoardState = storage.loadSavedBoardStateFor(levelNumber: _levelNumber);
 
     // Initialize local notifications silently (never prompts permission on launch).
@@ -568,11 +633,26 @@ class ArrowFlowGame extends FlameGame {
       }
     }
 
+    if (_milestoneToastTimer > 0) {
+      _milestoneToastTimer -= dt;
+      if (_milestoneToastTimer <= 0) {
+        _milestoneToastTimer = 0;
+        milestoneToastNotifier.value = null;
+      }
+    }
+
     if (_twinPulseAlpha > 0) {
       _twinPulseAlpha = math.max(0.0, _twinPulseAlpha - dt * 1.65);
       if (_twinPulseAlpha <= 0) {
         _pulsingTwinGroupId = null;
       }
+    }
+
+    if (_comboRipples.isNotEmpty) {
+      for (final ripple in _comboRipples) {
+        ripple.age += dt;
+      }
+      _comboRipples.removeWhere((r) => r.isExpired);
     }
 
     if (_isPlaying &&
@@ -815,6 +895,7 @@ class ArrowFlowGame extends FlameGame {
     overlays.add(overlayHome);
     _syncStarStatsFromStorage();
     _syncDailyAndPersonalStatsFromStorage();
+    _syncMilestonesFromStorage();
     // Restore background board preview to the campaign level so home stays clean.
     _loadLevelInternal(_levelNumber, resetScore: false, markPlaying: false);
     _publishSnapshot();
@@ -1205,8 +1286,50 @@ class ArrowFlowGame extends FlameGame {
     }
 
     unawaited(feedback.playSkinUnlock());
+    _checkMilestonesForUnlock();
     _publishSnapshot();
     return true;
+  }
+
+  /// Claims an unlocked offline milestone badge once and awards its coins.
+  Future<int> claimMilestone(String milestoneId) async {
+    final reward = await MilestoneService.claimMilestone(storage, milestoneId);
+    if (reward > 0) {
+      _cachedTotalCoins = storage.totalCoins;
+      _syncMilestonesFromStorage();
+      unawaited(feedback.playSkinUnlock());
+      unawaited(feedback.playCoinTick());
+      _publishSnapshot();
+    }
+    return reward;
+  }
+
+  /// Dismisses the active mid-session milestone unlock toast immediately.
+  void dismissMilestoneToast() {
+    _milestoneToastTimer = 0;
+    milestoneToastNotifier.value = null;
+  }
+
+  void _spawnComboRipple({required Vector2 origin, required int combo}) {
+    if (combo < 5) return;
+    final tint = _equippedArrowSkin.resolveGlowColor(_palette);
+    final center = Offset(origin.x, origin.y);
+    _comboRipples.add(
+      ComboRipple(origin: center, color: tint, duration: 0.45),
+    );
+    if (combo >= 8) {
+      _comboRipples.add(
+        ComboRipple(
+          origin: center,
+          color: _equippedArrowSkin.resolveTrailColor(_palette),
+          duration: 0.45,
+          delay: 0.09,
+        ),
+      );
+      if (feedback.hapticsEnabled) {
+        unawaited(HapticFeedback.lightImpact());
+      }
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -1373,6 +1496,20 @@ class ArrowFlowGame extends FlameGame {
         // Trigger a celebratory seasonal flyby on every 5x+ Flow Combo milestone.
         if (_combo >= 5 && _combo % 5 == 0) {
           _triggerSeasonalFlyby();
+        }
+
+        // 5×+ Flow Combo radial chain ripple tinted by equipped ArrowSkin.
+        if (_combo >= 5) {
+          final lead = clearedList.first;
+          _spawnComboRipple(
+            origin: cellCenter(lead.row, lead.col),
+            combo: _combo,
+          );
+        }
+
+        // Check for newly unlocked combo milestones (e.g., 8× Flow Master).
+        if (_combo == 8) {
+          _checkMilestonesForUnlock();
         }
 
         // Blitz Mode: +2s bonus on every 5-combo streak!
@@ -1696,6 +1833,19 @@ class ArrowFlowGame extends FlameGame {
     }
 
     unawaited(storage.setHighScore(_score));
+    if (_mistakesMade == 0) {
+      unawaited(storage.incrementFlawlessLevelsCleared().then((_) {
+        _checkMilestonesForUnlock();
+        _publishSnapshot();
+      }));
+    }
+    if (_isBossLevel || (!_isDailyPuzzle && _levelNumber == 10)) {
+      unawaited(storage.incrementBossLevelsCleared().then((_) {
+        _checkMilestonesForUnlock();
+        _publishSnapshot();
+      }));
+    }
+    _checkMilestonesForUnlock();
     unawaited(feedback.playLevelClear());
     _triggerSeasonalFlyby();
 
@@ -2043,6 +2193,23 @@ class ArrowFlowGame extends FlameGame {
     _equippedArrowSkin = ArrowSkin.byId(storage.equippedArrowSkinId);
   }
 
+  void _syncMilestonesFromStorage() {
+    _cachedMilestones = List.unmodifiable(MilestoneService.evaluate(storage));
+  }
+
+  void _checkMilestonesForUnlock() {
+    _syncMilestonesFromStorage();
+    final newlyUnlocked = MilestoneService.findUnnotifiedUnlocks(storage);
+    if (newlyUnlocked.isEmpty) return;
+
+    final first = newlyUnlocked.first;
+    for (final m in newlyUnlocked) {
+      unawaited(storage.markMilestoneNotified(m.id));
+    }
+    milestoneToastNotifier.value = first;
+    _milestoneToastTimer = 4.0;
+  }
+
   void _publishSnapshot() {
     hudNotifier.value = _buildSnapshot();
   }
@@ -2136,6 +2303,8 @@ class ArrowFlowGame extends FlameGame {
       lastCoinsEarned: _lastCoinsEarned,
       unlockedArrowSkins: _cachedUnlockedArrowSkins,
       equippedArrowSkinId: _equippedArrowSkin.id,
+      milestones: _cachedMilestones,
+      hasUnclaimedMilestones: MilestoneService.hasUnclaimed(_cachedMilestones),
     );
   }
 }

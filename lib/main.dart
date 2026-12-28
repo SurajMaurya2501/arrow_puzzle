@@ -1,12 +1,12 @@
 import 'package:flame/game.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-
 import 'game/arrow_flow_game.dart';
 import 'theme/palette.dart';
 import 'ui/home_overlay.dart';
 import 'ui/hud_overlay.dart';
 import 'ui/lose_overlay.dart';
+import 'ui/overlays/milestones_overlay.dart';
 import 'ui/widgets/animated_theme_background.dart';
 import 'ui/widgets/game_confirm_dialog.dart';
 import 'ui/widgets/seasonal_flyby_layer.dart';
@@ -168,6 +168,11 @@ class _ArrowFlowAppState extends State<ArrowFlowApp>
                         enabled: hud.showSeasonalEffects,
                         triggerListenable: _game.seasonalFlybyTriggerNotifier,
                         onBonusTap: _game.awardSeasonalBonusCoins,
+                      ),
+                      MilestoneToastBanner(
+                        toastNotifier: _game.milestoneToastNotifier,
+                        palette: palette,
+                        onDismiss: _game.dismissMilestoneToast,
                       ),
                     ],
                   ),
