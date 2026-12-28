@@ -11,6 +11,9 @@ class _Spark {
   double radius;
   double life;
   double maxLife;
+  double angle;
+  double spin;
+  bool isShard;
   Color color;
 
   _Spark({
@@ -21,6 +24,9 @@ class _Spark {
     required this.radius,
     required this.maxLife,
     required this.color,
+    this.angle = 0,
+    this.spin = 0,
+    this.isShard = false,
   }) : life = 0;
 }
 
@@ -40,6 +46,7 @@ class ParticleBurstComponent extends PositionComponent {
   final double ringDuration;
   double _elapsed = 0;
   double _maxLifetime = 0.45;
+  final Path _shardPath = Path();
 
   ParticleBurstComponent({
     required Vector2 origin,
@@ -57,6 +64,7 @@ class ParticleBurstComponent extends PositionComponent {
     this.showRing = false,
     this.ringMaxRadius = 38,
     this.ringDuration = 0.34,
+    bool shards = false,
     math.Random? random,
   }) : ringColor = color,
        super(position: origin.clone(), anchor: Anchor.center, priority: 30) {
@@ -84,9 +92,42 @@ class ParticleBurstComponent extends PositionComponent {
           radius: radiusMin + rng.nextDouble() * (radiusMax - radiusMin),
           maxLife: maxLife,
           color: sparkColor,
+          angle: rng.nextDouble() * math.pi * 2,
+          spin: shards ? (rng.nextDouble() - 0.5) * 14.0 : 0.0,
+          isShard: shards,
         ),
       );
     }
+  }
+
+  /// Crisp 6–10 angular glass-shard burst when a fragile mirror shatters.
+  factory ParticleBurstComponent.glassShatter({
+    required Vector2 origin,
+    required double cellSize,
+    math.Random? random,
+  }) {
+    return ParticleBurstComponent(
+      origin: origin,
+      color: const Color(0xFF9BE7FF),
+      paletteColors: const [
+        Color(0xFF9BE7FF),
+        Color(0xFFD9F7FF),
+        Color(0xFFFFFFFF),
+        Color(0xFF69C9EE),
+      ],
+      count: 9,
+      speedMin: cellSize * 0.9,
+      speedMax: cellSize * 2.5,
+      radiusMin: (cellSize * 0.075).clamp(3.0, 5.2),
+      radiusMax: (cellSize * 0.145).clamp(5.2, 8.8),
+      lifeMin: 0.30,
+      lifeMax: 0.54,
+      showRing: true,
+      ringMaxRadius: cellSize * 0.56,
+      ringDuration: 0.28,
+      shards: true,
+      random: random,
+    );
   }
 
   /// Expanding minimalist ring + subtle sparks for Key unlock feedback.
@@ -151,6 +192,9 @@ class ParticleBurstComponent extends PositionComponent {
       s.y += s.vy * dt;
       s.vx *= drag;
       s.vy *= drag;
+      if (s.isShard) {
+        s.angle += s.spin * dt;
+      }
     }
   }
 
@@ -172,7 +216,21 @@ class ParticleBurstComponent extends PositionComponent {
       final alpha = (1.0 - t) * (1.0 - t);
       final r = s.radius * (1.0 - t * 0.45);
       _paint.color = s.color.withValues(alpha: alpha);
-      canvas.drawCircle(Offset(s.x, s.y), r, _paint);
+      if (s.isShard) {
+        canvas.save();
+        canvas.translate(s.x, s.y);
+        canvas.rotate(s.angle);
+        _shardPath
+          ..reset()
+          ..moveTo(0, -r)
+          ..lineTo(r * 0.65, r * 0.35)
+          ..lineTo(-r * 0.55, r * 0.85)
+          ..close();
+        canvas.drawPath(_shardPath, _paint);
+        canvas.restore();
+      } else {
+        canvas.drawCircle(Offset(s.x, s.y), r, _paint);
+      }
     }
   }
 }

@@ -294,6 +294,26 @@ class FeedbackService {
     }
   }
 
+  /// Faint soft shatter tick + subtle haptic when a fragile mirror breaks.
+  Future<void> playFragileShatter() async {
+    if (soundEnabled) {
+      unawaited(_tryPlay(_mirrorTingAsset, volume: 0.36));
+    }
+    if (hapticsEnabled) {
+      unawaited(_safeHaptic(HapticFeedback.lightImpact));
+    }
+  }
+
+  /// Crisp toggle snap sound + light haptic when linked toggle gates flip.
+  Future<void> playToggleGateFlip() async {
+    if (soundEnabled) {
+      unawaited(_tryPlay(_hintAsset, volume: 0.42));
+    }
+    if (hapticsEnabled) {
+      unawaited(_safeHaptic(HapticFeedback.selectionClick));
+    }
+  }
+
   /// Low, muted soft thud + heavy impact when a tapped arrow is blocked,
   /// resetting the Flow Combo index back to 0.
   Future<void> playBlocked() async {

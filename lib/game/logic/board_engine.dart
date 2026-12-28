@@ -9,6 +9,8 @@ class BoardEngine {
   final int cols;
   final Map<String, ArrowEntity> _arrows = {};
   final Map<GridCell, DeflectorEntity> _deflectors = {};
+  final Map<GridCell, ToggleGateEntity> _toggleGates = {};
+  ToggleGateState _gateState;
   late final List<List<String?>> _grid;
   final List<MoveRecord> _history = [];
 
@@ -18,9 +20,12 @@ class BoardEngine {
     int? cols,
     required Iterable<ArrowEntity> initialArrows,
     Iterable<DeflectorEntity> initialDeflectors = const [],
+    Iterable<ToggleGateEntity> initialToggleGates = const [],
+    ToggleGateState initialGateState = const ToggleGateState(),
     Iterable<MoveRecord> initialHistory = const [],
   })  : rows = rows ?? gridSize ?? 4,
-        cols = cols ?? gridSize ?? 4 {
+        cols = cols ?? gridSize ?? 4,
+        _gateState = initialGateState {
     assert(this.rows > 0 && this.cols > 0, 'grid dimensions must be positive');
     _grid = List.generate(
       this.rows,
@@ -43,6 +48,27 @@ class BoardEngine {
       _deflectors[cell] = deflector;
     }
 
+    for (final gate in initialToggleGates) {
+      if (!_inBounds(gate.row, gate.col)) {
+        throw ArgumentError(
+          'ToggleGate ${gate.id} at (${gate.row}, ${gate.col}) is outside '
+          'board ${this.rows}x${this.cols}',
+        );
+      }
+      final cell = gate.cell;
+      if (_deflectors.containsKey(cell)) {
+        throw ArgumentError(
+          'ToggleGate ${gate.id} overlaps deflector at (${gate.row}, ${gate.col})',
+        );
+      }
+      if (_toggleGates.containsKey(cell)) {
+        throw ArgumentError(
+          'Duplicate toggle gate at (${gate.row}, ${gate.col})',
+        );
+      }
+      _toggleGates[cell] = gate;
+    }
+
     for (final arrow in initialArrows) {
       if (!_inBounds(arrow.row, arrow.col)) {
         throw ArgumentError(
@@ -53,6 +79,11 @@ class BoardEngine {
       if (_deflectors.containsKey(GridCell(arrow.row, arrow.col))) {
         throw ArgumentError(
           'Arrow ${arrow.id} overlaps deflector at (${arrow.row}, ${arrow.col})',
+        );
+      }
+      if (_toggleGates.containsKey(GridCell(arrow.row, arrow.col))) {
+        throw ArgumentError(
+          'Arrow ${arrow.id} overlaps toggle gate at (${arrow.row}, ${arrow.col})',
         );
       }
       if (_grid[arrow.row][arrow.col] != null) {
@@ -77,6 +108,8 @@ class BoardEngine {
       cols: level.cols,
       initialArrows: level.arrows,
       initialDeflectors: level.deflectors,
+      initialToggleGates: level.toggleGates,
+      initialGateState: level.initialGateState,
     );
   }
 
@@ -87,12 +120,18 @@ class BoardEngine {
       cols: cols,
       initialArrows: _arrows.values,
       initialDeflectors: _deflectors.values,
+      initialToggleGates: _toggleGates.values,
+      initialGateState: _gateState,
     );
   }
 
   Iterable<ArrowEntity> get activeArrows => _arrows.values;
 
   Iterable<DeflectorEntity> get deflectors => _deflectors.values;
+
+  Iterable<ToggleGateEntity> get toggleGates => _toggleGates.values;
+
+  ToggleGateState get gateState => _gateState;
 
   int get remainingCount => _arrows.length;
 
@@ -119,6 +158,13 @@ class BoardEngine {
     if (!_inBounds(row, col)) return null;
     return _deflectors[GridCell(row, col)];
   }
+
+  ToggleGateEntity? getToggleGateAt(int row, int col) {
+    if (!_inBounds(row, col)) return null;
+    return _toggleGates[GridCell(row, col)];
+  }
+
+  bool isGateOpen(ToggleGateEntity gate) => _gateState.isOpen(gate.group);
 
   /// Returns the linked twin partner of [arrow], or null if not a twin or partner is gone.
   ArrowEntity? getTwinPartner(ArrowEntity arrow) {
@@ -154,6 +200,8 @@ class BoardEngine {
     final traversed = <GridCell>[];
     final bounceWaypoints = <RayWaypoint>[];
     final hitDeflectorIds = <String>[];
+    final hitFragileDeflectorIds = <String>[];
+    final consumedFragile = <GridCell>{};
     final visited = <int>{};
     final maxSteps = rows * cols * 4 + 8;
 
@@ -166,6 +214,7 @@ class BoardEngine {
           traversedCells: traversed,
           bounceWaypoints: bounceWaypoints,
           hitDeflectorIds: hitDeflectorIds,
+          hitFragileDeflectorIds: hitFragileDeflectorIds,
         );
       }
 
@@ -180,6 +229,7 @@ class BoardEngine {
           traversedCells: traversed,
           bounceWaypoints: bounceWaypoints,
           hitDeflectorIds: hitDeflectorIds,
+          hitFragileDeflectorIds: hitFragileDeflectorIds,
         );
       }
 
@@ -187,11 +237,16 @@ class BoardEngine {
       traversed.add(cell);
       lastCell = cell;
 
-      // Check deflector mirror reflection first.
+      // Check deflector mirror reflection first (ignoring fragile mirrors
+      // already consumed earlier in this same ray pass).
       final deflector = _deflectors[cell];
-      if (deflector != null) {
+      if (deflector != null && !consumedFragile.contains(cell)) {
         dir = deflector.orientation.reflect(dir);
         hitDeflectorIds.add(deflector.id);
+        if (deflector.isFragile) {
+          hitFragileDeflectorIds.add(deflector.id);
+          consumedFragile.add(cell);
+        }
         bounceWaypoints.add(
           RayWaypoint(
             cell: cell,
@@ -202,6 +257,21 @@ class BoardEngine {
         r += dir.dRow;
         c += dir.dCol;
         continue;
+      }
+
+      // Check closed toggle gate barrier.
+      final gate = _toggleGates[cell];
+      if (gate != null && !_gateState.isOpen(gate.group)) {
+        return RayTraceResult(
+          isClear: false,
+          blockedByGate: gate.group,
+          exitDirection: dir,
+          lastCell: cell,
+          traversedCells: traversed,
+          bounceWaypoints: bounceWaypoints,
+          hitDeflectorIds: hitDeflectorIds,
+          hitFragileDeflectorIds: hitFragileDeflectorIds,
+        );
       }
 
       // Check arrow collision.
@@ -217,6 +287,7 @@ class BoardEngine {
           traversedCells: traversed,
           bounceWaypoints: bounceWaypoints,
           hitDeflectorIds: hitDeflectorIds,
+          hitFragileDeflectorIds: hitFragileDeflectorIds,
         );
       }
 
@@ -233,6 +304,7 @@ class BoardEngine {
       traversedCells: traversed,
       bounceWaypoints: bounceWaypoints,
       hitDeflectorIds: hitDeflectorIds,
+      hitFragileDeflectorIds: hitFragileDeflectorIds,
     );
   }
 
@@ -336,6 +408,12 @@ class BoardEngine {
         _removeArrow(arrow);
         _removeArrow(partner);
 
+        final shatteredIds = <String>{
+          ...traceA.hitFragileDeflectorIds,
+          ...traceB.hitFragileDeflectorIds,
+        }.toList();
+        final shatteredDeflectors = _shatterDeflectorsById(shatteredIds);
+
         final unlockedIds = <String>[];
         for (final removed in [arrow, partner]) {
           if (removed.type == ArrowType.key && removed.lockId != null) {
@@ -354,10 +432,22 @@ class BoardEngine {
           }
         }
 
+        ToggleGateState? gateBefore;
+        ToggleGateState? gateAfter;
+        final hasToggle = arrow.isToggleArrow || partner.isToggleArrow;
+        if (hasToggle && _toggleGates.isNotEmpty) {
+          gateBefore = _gateState;
+          _gateState = _gateState.flipped();
+          gateAfter = _gateState;
+        }
+
         _history.add(
           MoveRecord(
             removedArrows: [arrow, partner],
             unlockedArrowIds: unlockedIds,
+            shatteredDeflectors: shatteredDeflectors,
+            gateStateBefore: gateBefore,
+            gateStateAfter: gateAfter,
           ),
         );
 
@@ -367,6 +457,9 @@ class BoardEngine {
           twinPartner: partner,
           clearedArrows: [arrow, partner],
           unlockedIds: unlockedIds,
+          shatteredDeflectorIds: shatteredIds,
+          flippedGates: gateAfter != null,
+          newGateState: gateAfter,
           escapeTraces: {
             arrow.id: traceA,
             partner.id: traceB,
@@ -384,6 +477,7 @@ class BoardEngine {
         failedArrow: failed,
         failedTwinGroupId: arrow.twinGroupId,
         blocker: failedTrace.blocker,
+        blockedByGate: failedTrace.blockedByGate,
         looped: failedTrace.looped,
       );
     }
@@ -399,6 +493,8 @@ class BoardEngine {
     final trace = traceRay(arrow);
     if (trace.isClear) {
       _removeArrow(arrow);
+      final shatteredIds = List<String>.from(trace.hitFragileDeflectorIds);
+      final shatteredDeflectors = _shatterDeflectorsById(shatteredIds);
       final unlockedIds = <String>[];
 
       if (arrow.type == ArrowType.key && arrow.lockId != null) {
@@ -416,10 +512,21 @@ class BoardEngine {
         }
       }
 
+      ToggleGateState? gateBefore;
+      ToggleGateState? gateAfter;
+      if (arrow.isToggleArrow && _toggleGates.isNotEmpty) {
+        gateBefore = _gateState;
+        _gateState = _gateState.flipped();
+        gateAfter = _gateState;
+      }
+
       _history.add(
         MoveRecord(
           removedArrows: [arrow],
           unlockedArrowIds: unlockedIds,
+          shatteredDeflectors: shatteredDeflectors,
+          gateStateBefore: gateBefore,
+          gateStateAfter: gateAfter,
         ),
       );
 
@@ -428,6 +535,9 @@ class BoardEngine {
         arrow: arrow,
         clearedArrows: [arrow],
         unlockedIds: unlockedIds,
+        shatteredDeflectorIds: shatteredIds,
+        flippedGates: gateAfter != null,
+        newGateState: gateAfter,
         escapeTraces: {arrow.id: trace},
       );
     }
@@ -449,6 +559,7 @@ class BoardEngine {
         arrow: arrow,
         updatedArrow: rotated,
         blocker: trace.blocker,
+        blockedByGate: trace.blockedByGate,
         looped: trace.looped,
       );
     }
@@ -459,11 +570,13 @@ class BoardEngine {
       arrow: arrow,
       failedArrow: arrow,
       blocker: trace.blocker,
+      blockedByGate: trace.blockedByGate,
       looped: trace.looped,
     );
   }
 
-  /// Reverts the most recent successful clear (including twin pair) or pivot rotation.
+  /// Reverts the most recent successful clear (including twin pair), shattered
+  /// fragile mirrors, gate state flip, or pivot rotation.
   MoveRecord? undo() {
     if (_history.isEmpty) return null;
     final record = _history.removeLast();
@@ -479,6 +592,14 @@ class BoardEngine {
         if (target != null) {
           _arrows[lockedId] = target.copyWith(isUnlocked: false);
         }
+      }
+
+      for (final defl in record.shatteredDeflectors) {
+        _deflectors[defl.cell] = defl;
+      }
+
+      if (record.gateStateBefore != null) {
+        _gateState = record.gateStateBefore!;
       }
     } else if (record.isRotation) {
       final before = record.rotatedBefore!;
@@ -602,6 +723,77 @@ class BoardEngine {
       }
     }
     return freed;
+  }
+
+  /// Computes the minimum/optimal tap count required to clear the board:
+  /// - Each arrow escape (or twin pair escape) counts as `1` tap.
+  /// - Each Pivot rotation required to solve counts as `1` tap.
+  ///
+  /// Falls back to a safe count if the board isn't solvable.
+  int computeOptimalParMoves() {
+    final sim = clone();
+    var taps = 0;
+    final maxSteps = sim.remainingCount * 6 + 16;
+
+    for (var step = 0; step < maxSteps; step++) {
+      if (sim.isCleared) return taps;
+
+      final escapable = sim.findEscapableArrows();
+      if (escapable.isNotEmpty) {
+        // Prefer keys, then toggle arrows, then arrows that free blockers,
+        // avoiding unnecessary fragile-mirror consumption when possible.
+        escapable.sort((a, b) {
+          final aKey = a.type == ArrowType.key ? 1 : 0;
+          final bKey = b.type == ArrowType.key ? 1 : 0;
+          if (aKey != bKey) return bKey.compareTo(aKey);
+          final aToggle = a.isToggleArrow ? 1 : 0;
+          final bToggle = b.isToggleArrow ? 1 : 0;
+          if (aToggle != bToggle) return bToggle.compareTo(aToggle);
+          return a.id.compareTo(b.id);
+        });
+        sim.tapArrow(escapable.first.id);
+        taps += 1;
+        continue;
+      }
+
+      // No direct escape: rotate a pivot toward a clear ray (each 90° turn = 1 tap).
+      ArrowEntity? pivotToRotate;
+      for (final arrow in sim._arrows.values) {
+        if (arrow.type != ArrowType.pivot) continue;
+        var dir = arrow.direction;
+        for (var i = 0; i < 3; i++) {
+          dir = dir.rotatedClockwise;
+          if (sim.isPathClear(arrow, directionOverride: dir)) {
+            pivotToRotate = arrow;
+            break;
+          }
+        }
+        if (pivotToRotate != null) break;
+      }
+
+      if (pivotToRotate == null) {
+        break;
+      }
+      sim.tapArrow(pivotToRotate.id);
+      taps += 1;
+    }
+
+    // Fallback estimate: remaining arrows counted as 1 tap each.
+    return taps + sim.remainingCount;
+  }
+
+  List<DeflectorEntity> _shatterDeflectorsById(List<String> ids) {
+    if (ids.isEmpty) return const [];
+    final idSet = ids.toSet();
+    final removed = <DeflectorEntity>[];
+    _deflectors.removeWhere((cell, defl) {
+      if (idSet.contains(defl.id)) {
+        removed.add(defl);
+        return true;
+      }
+      return false;
+    });
+    return removed;
   }
 
   void _removeArrow(ArrowEntity arrow) {

@@ -104,6 +104,107 @@ enum DeflectorOrientation {
   }
 }
 
+/// Color-paired group for Linked Toggle Gates and Toggle Arrows.
+enum ToggleGroup {
+  none,
+  blue,
+  amber;
+
+  ToggleGroup get opposite => switch (this) {
+        ToggleGroup.blue => ToggleGroup.amber,
+        ToggleGroup.amber => ToggleGroup.blue,
+        ToggleGroup.none => ToggleGroup.none,
+      };
+}
+
+/// Open/closed state of the board's linked toggle gate pairs.
+class ToggleGateState {
+  final bool blueOpen;
+  final bool amberOpen;
+
+  const ToggleGateState({
+    this.blueOpen = false,
+    this.amberOpen = true,
+  });
+
+  bool isOpen(ToggleGroup group) => switch (group) {
+        ToggleGroup.blue => blueOpen,
+        ToggleGroup.amber => amberOpen,
+        ToggleGroup.none => true,
+      };
+
+  ToggleGateState flipped() => ToggleGateState(
+        blueOpen: !blueOpen,
+        amberOpen: !amberOpen,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'blueOpen': blueOpen,
+        'amberOpen': amberOpen,
+      };
+
+  factory ToggleGateState.fromJson(Map<String, dynamic> json) {
+    return ToggleGateState(
+      blueOpen: (json['blueOpen'] as bool?) ?? false,
+      amberOpen: (json['amberOpen'] as bool?) ?? true,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ToggleGateState &&
+          other.blueOpen == blueOpen &&
+          other.amberOpen == amberOpen;
+
+  @override
+  int get hashCode => Object.hash(blueOpen, amberOpen);
+
+  @override
+  String toString() => 'ToggleGateState(blue:$blueOpen, amber:$amberOpen)';
+}
+
+/// Immutable definition of a linked toggle gate placed in an empty lane cell.
+class ToggleGateEntity {
+  final String id;
+  final int row;
+  final int col;
+  final ToggleGroup group;
+
+  const ToggleGateEntity({
+    required this.id,
+    required this.row,
+    required this.col,
+    required this.group,
+  }) : assert(group != ToggleGroup.none, 'Gate must belong to blue or amber');
+
+  GridCell get cell => GridCell(row, col);
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'row': row,
+        'col': col,
+        'group': group.name,
+      };
+
+  factory ToggleGateEntity.fromJson(Map<String, dynamic> json) {
+    final groupName = json['group'] as String?;
+    final group = ToggleGroup.values.firstWhere(
+      (g) => g.name == groupName,
+      orElse: () => throw FormatException('Invalid toggle gate group: $groupName'),
+    );
+    return ToggleGateEntity(
+      id: json['id'] as String,
+      row: json['row'] as int,
+      col: json['col'] as int,
+      group: group,
+    );
+  }
+
+  @override
+  String toString() => 'ToggleGateEntity($id @ ($row,$col) ${group.name})';
+}
+
 /// Supported gameplay modes.
 enum GameMode {
   /// Relaxed, untimed puzzle solving with 3 hearts.
@@ -138,15 +239,33 @@ class DeflectorEntity {
   final int row;
   final int col;
   final DeflectorOrientation orientation;
+  final bool isFragile;
 
   const DeflectorEntity({
     required this.id,
     required this.row,
     required this.col,
     required this.orientation,
+    this.isFragile = false,
   });
 
   GridCell get cell => GridCell(row, col);
+
+  DeflectorEntity copyWith({
+    String? id,
+    int? row,
+    int? col,
+    DeflectorOrientation? orientation,
+    bool? isFragile,
+  }) {
+    return DeflectorEntity(
+      id: id ?? this.id,
+      row: row ?? this.row,
+      col: col ?? this.col,
+      orientation: orientation ?? this.orientation,
+      isFragile: isFragile ?? this.isFragile,
+    );
+  }
 
   /// Serializes this deflector to a JSON-compatible map.
   Map<String, dynamic> toJson() => {
@@ -154,6 +273,7 @@ class DeflectorEntity {
         'row': row,
         'col': col,
         'orientation': orientation.name,
+        if (isFragile) 'isFragile': true,
       };
 
   /// Parses a [DeflectorEntity] from a JSON map.
@@ -170,12 +290,13 @@ class DeflectorEntity {
       row: json['row'] as int,
       col: json['col'] as int,
       orientation: orientation,
+      isFragile: (json['isFragile'] as bool?) ?? false,
     );
   }
 
   @override
   String toString() =>
-      'DeflectorEntity($id @ ($row,$col) ${orientation == DeflectorOrientation.slash ? "/" : "\\"})';
+      'DeflectorEntity($id @ ($row,$col) ${orientation == DeflectorOrientation.slash ? "/" : "\\"}${isFragile ? " fragile" : ""})';
 }
 
 /// A turning point or segment end along a traced arrow ray.
@@ -195,22 +316,26 @@ class RayWaypoint {
 class RayTraceResult {
   final bool isClear;
   final ArrowEntity? blocker;
+  final ToggleGroup? blockedByGate;
   final bool looped;
   final Direction exitDirection;
   final GridCell lastCell;
   final List<GridCell> traversedCells;
   final List<RayWaypoint> bounceWaypoints;
   final List<String> hitDeflectorIds;
+  final List<String> hitFragileDeflectorIds;
 
   const RayTraceResult({
     required this.isClear,
     this.blocker,
+    this.blockedByGate,
     this.looped = false,
     required this.exitDirection,
     required this.lastCell,
     this.traversedCells = const [],
     this.bounceWaypoints = const [],
     this.hitDeflectorIds = const [],
+    this.hitFragileDeflectorIds = const [],
   });
 }
 
@@ -227,6 +352,9 @@ class ArrowEntity {
   /// Optional identifier linking two twin arrows that must escape together.
   final String? twinGroupId;
 
+  /// Optional color toggle group; escaping flips all linked gates.
+  final ToggleGroup toggleGroup;
+
   const ArrowEntity({
     required this.id,
     required this.row,
@@ -236,6 +364,7 @@ class ArrowEntity {
     this.lockId,
     this.isUnlocked = false,
     this.twinGroupId,
+    this.toggleGroup = ToggleGroup.none,
   });
 
   /// True if this arrow is currently sealed by an uncollected key.
@@ -243,6 +372,9 @@ class ArrowEntity {
 
   /// True if this arrow belongs to a linked twin pair.
   bool get isTwin => twinGroupId != null;
+
+  /// True if escaping this arrow toggles linked gates.
+  bool get isToggleArrow => toggleGroup != ToggleGroup.none;
 
   ArrowEntity copyWith({
     String? id,
@@ -254,6 +386,7 @@ class ArrowEntity {
     bool? isUnlocked,
     String? twinGroupId,
     bool clearTwinGroupId = false,
+    ToggleGroup? toggleGroup,
   }) {
     return ArrowEntity(
       id: id ?? this.id,
@@ -264,6 +397,7 @@ class ArrowEntity {
       lockId: lockId ?? this.lockId,
       isUnlocked: isUnlocked ?? this.isUnlocked,
       twinGroupId: clearTwinGroupId ? null : (twinGroupId ?? this.twinGroupId),
+      toggleGroup: toggleGroup ?? this.toggleGroup,
     );
   }
 
@@ -277,6 +411,7 @@ class ArrowEntity {
         if (lockId != null) 'lockId': lockId,
         'isUnlocked': isUnlocked,
         if (twinGroupId != null) 'twinGroupId': twinGroupId,
+        if (toggleGroup != ToggleGroup.none) 'toggleGroup': toggleGroup.name,
       };
 
   /// Parses an [ArrowEntity] from a JSON map.
@@ -291,6 +426,13 @@ class ArrowEntity {
       (t) => t.name == typeName,
       orElse: () => throw FormatException('Invalid arrow type: $typeName'),
     );
+    final toggleName = json['toggleGroup'] as String?;
+    final toggleGroup = toggleName == null
+        ? ToggleGroup.none
+        : ToggleGroup.values.firstWhere(
+            (g) => g.name == toggleName,
+            orElse: () => ToggleGroup.none,
+          );
     return ArrowEntity(
       id: json['id'] as String,
       row: json['row'] as int,
@@ -300,12 +442,13 @@ class ArrowEntity {
       lockId: json['lockId'] as int?,
       isUnlocked: (json['isUnlocked'] as bool?) ?? false,
       twinGroupId: json['twinGroupId'] as String?,
+      toggleGroup: toggleGroup,
     );
   }
 
   @override
   String toString() =>
-      'ArrowEntity($id @ ($row,$col) $direction $type lock:$lockId unlocked:$isUnlocked twin:$twinGroupId)';
+      'ArrowEntity($id @ ($row,$col) $direction $type lock:$lockId unlocked:$isUnlocked twin:$twinGroupId toggle:${toggleGroup.name})';
 }
 
 /// Immutable definition of a playable level.
@@ -315,6 +458,10 @@ class LevelData {
   final int cols;
   final List<ArrowEntity> arrows;
   final List<DeflectorEntity> deflectors;
+  final List<ToggleGateEntity> toggleGates;
+  final ToggleGateState initialGateState;
+  final int parMoves;
+  final bool isBossLevel;
   final bool isHandcrafted;
   final String? title;
 
@@ -325,6 +472,10 @@ class LevelData {
     int? cols,
     required this.arrows,
     this.deflectors = const [],
+    this.toggleGates = const [],
+    this.initialGateState = const ToggleGateState(),
+    this.parMoves = 0,
+    this.isBossLevel = false,
     this.isHandcrafted = false,
     this.title,
   })  : rows = rows ?? gridSize ?? 4,
@@ -340,7 +491,40 @@ class LevelData {
 
   bool get hasDeflectors => deflectors.isNotEmpty;
 
+  bool get hasFragileMirrors => deflectors.any((d) => d.isFragile);
+
+  bool get hasToggleGates =>
+      toggleGates.isNotEmpty || arrows.any((a) => a.isToggleArrow);
+
   bool get hasTwins => arrows.any((a) => a.twinGroupId != null);
+
+  LevelData copyWith({
+    int? levelNumber,
+    int? rows,
+    int? cols,
+    List<ArrowEntity>? arrows,
+    List<DeflectorEntity>? deflectors,
+    List<ToggleGateEntity>? toggleGates,
+    ToggleGateState? initialGateState,
+    int? parMoves,
+    bool? isBossLevel,
+    bool? isHandcrafted,
+    String? title,
+  }) {
+    return LevelData(
+      levelNumber: levelNumber ?? this.levelNumber,
+      rows: rows ?? this.rows,
+      cols: cols ?? this.cols,
+      arrows: arrows ?? this.arrows,
+      deflectors: deflectors ?? this.deflectors,
+      toggleGates: toggleGates ?? this.toggleGates,
+      initialGateState: initialGateState ?? this.initialGateState,
+      parMoves: parMoves ?? this.parMoves,
+      isBossLevel: isBossLevel ?? this.isBossLevel,
+      isHandcrafted: isHandcrafted ?? this.isHandcrafted,
+      title: title ?? this.title,
+    );
+  }
 }
 
 /// Outcome category for tapping an arrow.
@@ -385,6 +569,18 @@ class TapResult {
   /// True if the blocked arrow entered an infinite mirror bounce loop.
   final bool looped;
 
+  /// Closed toggle gate color that blocked the ray, if any.
+  final ToggleGroup? blockedByGate;
+
+  /// IDs of fragile deflector mirrors shattered by this escape.
+  final List<String> shatteredDeflectorIds;
+
+  /// True if escaping a toggle arrow flipped linked toggle gates.
+  final bool flippedGates;
+
+  /// Resulting toggle gate state when [flippedGates] is true.
+  final ToggleGateState? newGateState;
+
   /// Precomputed ray traces for smooth segmented bounce escape animations.
   final Map<String, RayTraceResult> escapeTraces;
 
@@ -400,6 +596,10 @@ class TapResult {
     this.failedArrow,
     this.failedTwinGroupId,
     this.looped = false,
+    this.blockedByGate,
+    this.shatteredDeflectorIds = const [],
+    this.flippedGates = false,
+    this.newGateState,
     this.escapeTraces = const {},
   });
 }
@@ -410,6 +610,9 @@ class MoveRecord {
   final List<String> unlockedArrowIds;
   final ArrowEntity? rotatedBefore;
   final ArrowEntity? rotatedAfter;
+  final List<DeflectorEntity> shatteredDeflectors;
+  final ToggleGateState? gateStateBefore;
+  final ToggleGateState? gateStateAfter;
 
   MoveRecord({
     ArrowEntity? removedArrow,
@@ -417,6 +620,9 @@ class MoveRecord {
     this.unlockedArrowIds = const [],
     this.rotatedBefore,
     this.rotatedAfter,
+    this.shatteredDeflectors = const [],
+    this.gateStateBefore,
+    this.gateStateAfter,
   }) : removedArrows = removedArrows ??
             (removedArrow != null ? [removedArrow] : const []);
 
@@ -432,6 +638,12 @@ class MoveRecord {
         'unlockedArrowIds': unlockedArrowIds,
         if (rotatedBefore != null) 'rotatedBefore': rotatedBefore!.toJson(),
         if (rotatedAfter != null) 'rotatedAfter': rotatedAfter!.toJson(),
+        if (shatteredDeflectors.isNotEmpty)
+          'shatteredDeflectors':
+              shatteredDeflectors.map((d) => d.toJson()).toList(),
+        if (gateStateBefore != null)
+          'gateStateBefore': gateStateBefore!.toJson(),
+        if (gateStateAfter != null) 'gateStateAfter': gateStateAfter!.toJson(),
       };
 
   /// Parses a [MoveRecord] from a JSON map.
@@ -448,6 +660,15 @@ class MoveRecord {
         : <String>[];
     final rawBefore = json['rotatedBefore'];
     final rawAfter = json['rotatedAfter'];
+    final rawShattered = json['shatteredDeflectors'];
+    final shatteredDeflectors = rawShattered is List
+        ? rawShattered
+            .map((e) =>
+                DeflectorEntity.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList()
+        : <DeflectorEntity>[];
+    final rawGateBefore = json['gateStateBefore'];
+    final rawGateAfter = json['gateStateAfter'];
     return MoveRecord(
       removedArrows: removedArrows,
       unlockedArrowIds: unlockedArrowIds,
@@ -456,6 +677,13 @@ class MoveRecord {
           : null,
       rotatedAfter: rawAfter is Map
           ? ArrowEntity.fromJson(Map<String, dynamic>.from(rawAfter))
+          : null,
+      shatteredDeflectors: shatteredDeflectors,
+      gateStateBefore: rawGateBefore is Map
+          ? ToggleGateState.fromJson(Map<String, dynamic>.from(rawGateBefore))
+          : null,
+      gateStateAfter: rawGateAfter is Map
+          ? ToggleGateState.fromJson(Map<String, dynamic>.from(rawGateAfter))
           : null,
     );
   }

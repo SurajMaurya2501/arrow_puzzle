@@ -61,13 +61,37 @@ const List<_GuideSlideData> _kGuideSlides = [
   ),
 ];
 
-/// Returns the slide index matching a mechanic key, or `null` if unknown.
-int? _slideIndexForMechanic(String mechanicKey) {
+const List<_GuideSlideData> _kExtraMechanicSlides = [
+  _GuideSlideData(
+    key: 'fragile_mirror',
+    title: 'Fragile Mirrors',
+    description: 'Cracked ice mirrors bounce one arrow, then shatter.',
+    badgeLabel: 'MECHANIC',
+    index: 5,
+  ),
+  _GuideSlideData(
+    key: 'toggle_gates',
+    title: 'Toggle Gates',
+    description: 'Free a tagged arrow to flip Blue and Amber gates.',
+    badgeLabel: 'MECHANIC',
+    index: 6,
+  ),
+];
+
+/// Returns the slide metadata matching a mechanic key, or `null` if unknown.
+_GuideSlideData? _slideForMechanic(String mechanicKey) {
   for (final slide in _kGuideSlides) {
-    if (slide.key == mechanicKey) return slide.index;
+    if (slide.key == mechanicKey) return slide;
+  }
+  for (final slide in _kExtraMechanicSlides) {
+    if (slide.key == mechanicKey) return slide;
   }
   return null;
 }
+
+/// Returns the slide index matching a mechanic key, or `null` if unknown.
+int? _slideIndexForMechanic(String mechanicKey) =>
+    _slideForMechanic(mechanicKey)?.index;
 
 /// Presents the full 5-slide animated "How to Play" carousel modal.
 /// Returns `true` if the user completed the carousel via the final button,
@@ -179,8 +203,7 @@ class _HowToPlayOverlayState extends State<HowToPlayOverlay> {
   bool get _isSingleMode => widget.singleMechanicKey != null;
 
   _GuideSlideData get _singleSlide {
-    final idx = _slideIndexForMechanic(widget.singleMechanicKey ?? '') ?? 0;
-    return _kGuideSlides[idx];
+    return _slideForMechanic(widget.singleMechanicKey ?? '') ?? _kGuideSlides.first;
   }
 
   @override
@@ -523,6 +546,8 @@ class _HowToPlayOverlayState extends State<HowToPlayOverlay> {
       'key_lock' => theme.keyArrowColor,
       'pivot' => theme.pivotArrowColor,
       'deflector' => theme.deflectorColor,
+      'fragile_mirror' => const Color(0xFF7FD8FF),
+      'toggle_gates' => const Color(0xFF42A5F5),
       'twin' => theme.twinLinkColor,
       _ => palette.accent,
     };
@@ -747,6 +772,10 @@ class _MiniMechanicPainter extends CustomPainter {
         _paintPivot(canvas, size, cell, cellCenter, t);
       case 'deflector':
         _paintDeflector(canvas, size, cell, cellCenter, t);
+      case 'fragile_mirror':
+        _paintFragileMirror(canvas, size, cell, cellCenter, t);
+      case 'toggle_gates':
+        _paintToggleGates(canvas, size, cell, cellCenter, t);
       case 'twin':
         _paintTwin(canvas, size, cell, cellCenter, t);
     }
@@ -1163,6 +1192,142 @@ class _MiniMechanicPainter extends CustomPainter {
         cell: cell * scale,
         angle: angle,
         color: arrowColor.withValues(alpha: opacity),
+      );
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Extra Slide: Fragile One-Time Mirror
+  // ---------------------------------------------------------------------------
+  void _paintFragileMirror(
+    Canvas canvas,
+    Size size,
+    double cell,
+    Offset Function(int, int) cellCenter,
+    double t,
+  ) {
+    final start = cellCenter(2, 0);
+    final mirror = cellCenter(2, 2);
+    const iceColor = Color(0xFF9BE7FF);
+
+    if (t < 0.48) {
+      final extent = cell * 0.30;
+      final p1 = Offset(mirror.dx - extent, mirror.dy + extent);
+      final p2 = Offset(mirror.dx + extent, mirror.dy - extent);
+      canvas.drawLine(
+        p1,
+        p2,
+        Paint()
+          ..color = iceColor.withValues(alpha: 0.85)
+          ..strokeWidth = (cell * 0.095).clamp(3.0, 5.2)
+          ..strokeCap = StrokeCap.round,
+      );
+      canvas.drawLine(
+        mirror + Offset(-cell * 0.09, -cell * 0.09),
+        mirror + Offset(cell * 0.09, cell * 0.09),
+        Paint()
+          ..color = const Color(0xFF1E5F7A).withValues(alpha: 0.72)
+          ..strokeWidth = 1.6,
+      );
+    } else if (t < 0.82) {
+      final sp = ((t - 0.48) / 0.34).clamp(0.0, 1.0);
+      final alpha = 1.0 - sp;
+      final shardPaint = Paint()..color = iceColor.withValues(alpha: alpha);
+      for (var i = 0; i < 6; i++) {
+        final a = i * (math.pi / 3) + 0.4;
+        final d = sp * cell * 0.55;
+        final pos = mirror + Offset(math.cos(a) * d, math.sin(a) * d);
+        canvas.drawCircle(pos, (cell * 0.06).clamp(2.0, 4.0) * (1 - sp * 0.4), shardPaint);
+      }
+    }
+
+    if (t < 0.86) {
+      Offset pos = start;
+      double angle = 0;
+      double opacity = 1.0;
+      if (t >= 0.14 && t < 0.48) {
+        final p = (t - 0.14) / 0.34;
+        pos = Offset.lerp(start, mirror, p)!;
+      } else if (t >= 0.48) {
+        final p = (t - 0.48) / 0.38;
+        pos = Offset(mirror.dx, mirror.dy - p * (mirror.dy + cell * 0.6));
+        angle = -math.pi / 2;
+        opacity = (1.0 - p).clamp(0.0, 1.0);
+      }
+      _drawArrow(
+        canvas,
+        center: pos,
+        cell: cell,
+        angle: angle,
+        color: palette.theme.standardArrowColor.withValues(alpha: opacity),
+      );
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Extra Slide: Linked Toggle Gates (Blue / Amber)
+  // ---------------------------------------------------------------------------
+  void _paintToggleGates(
+    Canvas canvas,
+    Size size,
+    double cell,
+    Offset Function(int, int) cellCenter,
+    double t,
+  ) {
+    final triggerHome = cellCenter(1, 0);
+    final gateHome = cellCenter(1, 2);
+    const blue = Color(0xFF42A5F5);
+    const amber = Color(0xFFFFB74D);
+
+    final flipped = t >= 0.46;
+    final gateRect = RRect.fromRectAndRadius(
+      Rect.fromCenter(center: gateHome, width: cell * 0.68, height: cell * 0.34),
+      Radius.circular(cell * 0.12),
+    );
+    canvas.drawRRect(
+      gateRect,
+      flipped
+          ? (Paint()
+            ..color = blue.withValues(alpha: 0.35)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2.0)
+          : (Paint()
+            ..color = blue.withValues(alpha: 0.85)
+            ..style = PaintingStyle.fill),
+    );
+
+    final amberHome = cellCenter(2, 2);
+    final amberRect = RRect.fromRectAndRadius(
+      Rect.fromCenter(center: amberHome, width: cell * 0.68, height: cell * 0.34),
+      Radius.circular(cell * 0.12),
+    );
+    canvas.drawRRect(
+      amberRect,
+      !flipped
+          ? (Paint()
+            ..color = amber.withValues(alpha: 0.35)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2.0)
+          : (Paint()
+            ..color = amber.withValues(alpha: 0.85)
+            ..style = PaintingStyle.fill),
+    );
+
+    if (t < 0.56) {
+      final p = t >= 0.14 ? ((t - 0.14) / 0.42).clamp(0.0, 1.0) : 0.0;
+      final pos = triggerHome + Offset(0, -p * cell * 1.4);
+      final opacity = (1.0 - p * 0.85).clamp(0.0, 1.0);
+      _drawArrow(
+        canvas,
+        center: pos,
+        cell: cell,
+        angle: -math.pi / 2,
+        color: palette.theme.standardArrowColor.withValues(alpha: opacity),
+      );
+      canvas.drawCircle(
+        pos + Offset(cell * 0.22, -cell * 0.22),
+        cell * 0.08,
+        Paint()..color = blue.withValues(alpha: opacity),
       );
     }
   }

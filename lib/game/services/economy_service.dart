@@ -51,10 +51,12 @@ class EconomyService {
   /// - Replay with equal or lower stars: `0` coins (prevents farming).
   /// - Daily Puzzle first clear (`isDaily && previousStars == 0`): adds `+50`
   ///   bonus coins on top of the star tier payout.
+  /// - Boss / Master levels (`isBossLevel == true`): awards a `2×` coin payout.
   static int calculateLevelClearCoins({
     required int newStars,
     required int previousStars,
     bool isDaily = false,
+    bool isBossLevel = false,
   }) {
     final clampedNew = newStars.clamp(1, 3);
     final clampedPrev = previousStars.clamp(0, 3);
@@ -65,6 +67,9 @@ class EconomyService {
     }
     if (isDaily && clampedPrev == 0) {
       payout += dailyClearBonusCoins;
+    }
+    if (isBossLevel && payout > 0) {
+      payout *= 2;
     }
     return payout;
   }

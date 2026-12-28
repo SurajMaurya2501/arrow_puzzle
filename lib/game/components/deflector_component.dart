@@ -82,33 +82,82 @@ class DeflectorComponent extends PositionComponent {
 
     final barWidth = (cellSize * 0.082).clamp(2.6, 5.8);
     final flashBoost = _flash * _flash;
+    final fragile = entity.isFragile;
+    final mirrorColor = fragile
+        ? const Color(0xFF9BE7FF)
+        : palette.deflector;
+    final mirrorGlow = fragile
+        ? const Color(0xFF7FD8FF).withValues(alpha: palette.isDark ? 0.28 : 0.22)
+        : palette.deflectorGlow;
 
     // Subtle backing glow (brightens dramatically on bounce).
     _glowPaint
       ..color = Color.lerp(
-        palette.deflectorGlow,
-        palette.deflector.withValues(alpha: 0.72),
+        mirrorGlow,
+        mirrorColor.withValues(alpha: 0.72),
         flashBoost,
       )!
       ..strokeWidth = barWidth * (2.2 + flashBoost * 1.1)
       ..maskFilter = MaskFilter.blur(BlurStyle.normal, cellSize * (0.07 + flashBoost * 0.06));
     canvas.drawLine(p1, p2, _glowPaint);
 
-    // Metallic/cyan main mirror segment.
+    // Metallic/cyan (or translucent ice-blue fragile glass) main mirror segment.
     _barPaint
-      ..color = Color.lerp(palette.deflector, const Color(0xFFFFFFFF), flashBoost * 0.55)!
+      ..color = Color.lerp(
+        fragile ? mirrorColor.withValues(alpha: 0.80) : mirrorColor,
+        const Color(0xFFFFFFFF),
+        flashBoost * 0.55,
+      )!
       ..strokeWidth = barWidth;
     canvas.drawLine(p1, p2, _barPaint);
 
     // Crisp specular center highlight.
     _corePaint
-      ..color = const Color(0xFFFFFFFF).withValues(alpha: 0.38 + flashBoost * 0.45)
+      ..color = const Color(0xFFFFFFFF).withValues(
+        alpha: (fragile ? 0.52 : 0.38) + flashBoost * 0.45,
+      )
       ..strokeWidth = (barWidth * 0.30).clamp(0.9, 1.8);
     canvas.drawLine(p1, p2, _corePaint);
 
+    // Diagonal fracture/crack lines for fragile one-time mirrors.
+    if (fragile) {
+      final crackPaint = _corePaint
+        ..color = (palette.isDark
+                ? const Color(0xFF0A2233)
+                : const Color(0xFF1E5F7A))
+            .withValues(alpha: 0.72)
+        ..strokeWidth = (cellSize * 0.026).clamp(1.1, 1.9);
+
+      final cMid = Offset(half, half);
+      final perp = entity.orientation == DeflectorOrientation.slash
+          ? const Offset(-1, -1)
+          : const Offset(1, -1);
+      final crackLen = cellSize * 0.095;
+      // Crack 1 near center.
+      canvas.drawLine(
+        Offset(cMid.dx - perp.dx * crackLen * 0.5, cMid.dy - perp.dy * crackLen * 0.5),
+        Offset(cMid.dx + perp.dx * crackLen * 0.65, cMid.dy + perp.dy * crackLen * 0.65),
+        crackPaint,
+      );
+      // Crack 2 shifted toward p1.
+      final q1 = Offset.lerp(p1, p2, 0.28)!;
+      canvas.drawLine(
+        Offset(q1.dx - perp.dx * crackLen * 0.35, q1.dy - perp.dy * crackLen * 0.35),
+        Offset(q1.dx + perp.dx * crackLen * 0.5, q1.dy + perp.dy * crackLen * 0.5),
+        crackPaint,
+      );
+      // Crack 3 shifted toward p2.
+      final q2 = Offset.lerp(p1, p2, 0.72)!;
+      canvas.drawLine(
+        Offset(q2.dx + perp.dx * crackLen * 0.35, q2.dy + perp.dy * crackLen * 0.35),
+        Offset(q2.dx - perp.dx * crackLen * 0.48, q2.dy - perp.dy * crackLen * 0.48),
+        crackPaint,
+      );
+    }
+
     // Subtle glow caps at both ends so mirrors read cleanly against arrows.
     final capR = (barWidth * 0.58).clamp(1.8, 3.6);
-    _capPaint.color = Color.lerp(palette.deflector, const Color(0xFFFFFFFF), 0.35 + flashBoost * 0.45)!;
+    _capPaint.color = Color.lerp(mirrorColor, const Color(0xFFFFFFFF), 0.35 + flashBoost * 0.45)!;
     canvas.drawCircle(p1, capR, _capPaint);
     canvas.drawCircle(p2, capR, _capPaint);
   }

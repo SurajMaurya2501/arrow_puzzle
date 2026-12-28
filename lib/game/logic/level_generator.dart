@@ -54,29 +54,39 @@ class LevelGenerator {
 
   static const int handcraftedCount = 7;
 
+  static bool isBossLevelNumber(int levelNumber) =>
+      levelNumber > 0 && levelNumber % 10 == 0;
+
+  /// Attaches calculated `parMoves` (with fair buffer on Levels 1–14) and
+  /// `isBossLevel` metadata to any [LevelData].
+  LevelData _finalizeLevel(LevelData level) {
+    final engine = BoardEngine.fromLevel(level);
+    final optimal = engine.computeOptimalParMoves();
+    final buffer = level.levelNumber <= 14 ? 1 : 0;
+    final boss = isBossLevelNumber(level.levelNumber) || level.isBossLevel;
+    return level.copyWith(
+      parMoves: max(1, optimal + buffer),
+      isBossLevel: boss,
+    );
+  }
+
   LevelData generateLevel(int levelNumber) {
     final safeLevel = max(1, levelNumber);
-    switch (safeLevel) {
-      case 1:
-        return _handcraftedLevel1();
-      case 2:
-        return _handcraftedLevel2();
-      case 3:
-        return _handcraftedLevel3();
-      case 4:
-        return _handcraftedLevel4();
-      case 5:
-        return _handcraftedLevel5();
-      case 6:
-        return _handcraftedLevel6();
-      case 7:
-        return _handcraftedLevel7();
-      default:
-        return _generateProceduralLevel(safeLevel);
-    }
+    final raw = switch (safeLevel) {
+      1 => _handcraftedLevel1(),
+      2 => _handcraftedLevel2(),
+      3 => _handcraftedLevel3(),
+      4 => _handcraftedLevel4(),
+      5 => _handcraftedLevel5(),
+      6 => _handcraftedLevel6(),
+      7 => _handcraftedLevel7(),
+      _ => _generateProceduralLevel(safeLevel),
+    };
+    return _finalizeLevel(raw);
   }
 
   int gridSizeForLevel(int levelNumber) {
+    if (isBossLevelNumber(levelNumber)) return 11;
     if (levelNumber <= 1) return 4;
     if (levelNumber <= 5) return 5;
     if (levelNumber <= 8) return 6;
@@ -86,6 +96,9 @@ class LevelGenerator {
   }
 
   (int rows, int cols) dimensionsForLevel(int levelNumber) {
+    if (isBossLevelNumber(levelNumber)) {
+      return levelNumber >= 20 ? (12, 8) : (11, 8);
+    }
     if (levelNumber <= 1) return (4, 4);
     if (levelNumber <= 5) return (5, 5);
     if (levelNumber <= 8) return (6, 6);
@@ -377,6 +390,7 @@ class LevelGenerator {
 
   /// Minimum critical-path dependency depth required for [levelNumber].
   int minDependencyDepthForLevel(int levelNumber) {
+    if (isBossLevelNumber(levelNumber)) return 6;
     if (levelNumber <= 5) return 0;
     if (levelNumber <= 7) return 3;
     if (levelNumber <= 14) return 4;
@@ -587,37 +601,50 @@ class LevelGenerator {
       minTraps: minTraps,
     );
 
-    return LevelData(
-      levelNumber: chosen.levelNumber,
-      rows: chosen.rows,
-      cols: chosen.cols,
-      arrows: chosen.arrows,
-      deflectors: chosen.deflectors,
-      isHandcrafted: false,
-      title: title,
+    return _finalizeLevel(
+      LevelData(
+        levelNumber: chosen.levelNumber,
+        rows: chosen.rows,
+        cols: chosen.cols,
+        arrows: chosen.arrows,
+        deflectors: chosen.deflectors,
+        toggleGates: chosen.toggleGates,
+        initialGateState: chosen.initialGateState,
+        isHandcrafted: false,
+        title: title,
+      ),
     );
   }
 
   LevelData _generateProceduralLevel(int levelNumber) {
     final (rows, cols) = dimensionsForLevel(levelNumber);
     final totalCells = rows * cols;
+    final boss = isBossLevelNumber(levelNumber);
 
     final density = (0.56 + min(0.18, (levelNumber - 8) * 0.01))
-        .clamp(0.56, 0.74);
-    final targetCount = max(14, (totalCells * density).round());
+        .clamp(0.56, boss ? 0.72 : 0.74);
+    final targetCount = max(boss ? 24 : 14, (totalCells * density).round());
 
-    final deflectorCount = _deflectorCount(levelNumber);
-    final twinPairCount = _twinPairCount(levelNumber);
-    final keyLockPairs = _keyLockPairCount(levelNumber);
-    final pivotCount = _pivotCount(levelNumber);
+    final deflectorCount =
+        boss ? max(2, _deflectorCount(levelNumber)) : _deflectorCount(levelNumber);
+    final fragileMirrorCount = _fragileMirrorCount(levelNumber);
+    final toggleGateCount = _toggleGateCount(levelNumber);
+    final twinPairCount =
+        boss ? max(1, _twinPairCount(levelNumber)) : _twinPairCount(levelNumber);
+    final keyLockPairs =
+        boss ? max(1, _keyLockPairCount(levelNumber)) : _keyLockPairCount(levelNumber);
+    final pivotCount =
+        boss ? max(2, _pivotCount(levelNumber)) : _pivotCount(levelNumber);
 
     final hasMechanics = deflectorCount > 0 || twinPairCount > 0;
-    return _searchBestCandidate(
+    final raw = _searchBestCandidate(
       levelNumber: levelNumber,
       rows: rows,
       cols: cols,
       targetCount: targetCount,
       deflectorCount: deflectorCount,
+      fragileMirrorCount: fragileMirrorCount,
+      toggleGateCount: toggleGateCount,
       twinPairCount: twinPairCount,
       keyLockPairs: keyLockPairs,
       pivotCount: pivotCount,
@@ -626,6 +653,7 @@ class LevelGenerator {
       minDepth: minDependencyDepthForLevel(levelNumber),
       minTraps: minTrapCountForLevel(levelNumber, hasMechanics: hasMechanics),
     );
+    return boss ? raw.copyWith(isBossLevel: true, title: 'Master Stage') : raw;
   }
 
   /// Bounded retry loop (max 80 attempts) with progressive rule relaxation:
@@ -639,6 +667,8 @@ class LevelGenerator {
     required int cols,
     required int targetCount,
     required int deflectorCount,
+    int fragileMirrorCount = 0,
+    int toggleGateCount = 0,
     required int twinPairCount,
     required int keyLockPairs,
     required int pivotCount,
@@ -674,6 +704,8 @@ class LevelGenerator {
         cols: cols,
         targetCount: targetCount,
         deflectorCount: deflectorCount,
+        fragileMirrorCount: fragileMirrorCount,
+        toggleGateCount: toggleGateCount,
         twinPairCount: twinPairCount,
         keyLockPairs: keyLockPairs,
         pivotCount: pivotCount,
@@ -760,6 +792,18 @@ class LevelGenerator {
     return 3;
   }
 
+  int _fragileMirrorCount(int levelNumber) {
+    if (levelNumber < 12) return 0;
+    if (levelNumber < 20) return 1;
+    return 2;
+  }
+
+  int _toggleGateCount(int levelNumber) {
+    if (levelNumber < 16) return 0;
+    if (levelNumber < 26) return 1;
+    return 2;
+  }
+
   int _twinPairCount(int levelNumber) {
     if (levelNumber < 8) return 0;
     if (levelNumber < 14) return 1;
@@ -787,6 +831,8 @@ class LevelGenerator {
     required int cols,
     required int targetCount,
     required int deflectorCount,
+    int fragileMirrorCount = 0,
+    int toggleGateCount = 0,
     required int twinPairCount,
     required int keyLockPairs,
     required int pivotCount,
@@ -1149,8 +1195,15 @@ class LevelGenerator {
       ];
 
       var added = 0;
+      final isBoss = isBossLevelNumber(levelNumber);
       for (final idx in prioritized) {
-        if (added >= pivotCount) break;
+        // On Boss levels, allow converting excess open arrows beyond
+        // maxOpeningTarget into blocked pivots so the opening bottleneck stays
+        // tightly at 1-2 moves even on larger 8x11 / 8x12 grids.
+        final mustTighten = isBoss &&
+            added < excessOpen &&
+            openEscapable.contains(idx);
+        if (added >= pivotCount && !mustTighten) break;
         final original = arrows[idx];
 
         // Choose a rotated direction that is actually blocked on turn 1 so the
@@ -1163,6 +1216,7 @@ class LevelGenerator {
             blockedRotations.add(rot);
           }
         }
+        if (blockedRotations.isEmpty && mustTighten) continue;
         final targetDir = blockedRotations.isNotEmpty
             ? blockedRotations[rng.nextInt(blockedRotations.length)]
             : original.direction.rotatedClockwise;
@@ -1176,12 +1230,122 @@ class LevelGenerator {
       }
     }
 
+    // 6. Upgrade selected mirrors to fragile (one-time) mirrors, verifying
+    // solvability as the solver consumes each fragile mirror on first bounce.
+    if (fragileMirrorCount > 0 && deflectors.isNotEmpty) {
+      final candidateMirrorIdxs = List<int>.generate(deflectors.length, (i) => i)
+        ..shuffle(rng);
+      var fragileAdded = 0;
+      for (final mIdx in candidateMirrorIdxs) {
+        if (fragileAdded >= fragileMirrorCount) break;
+        final backup = deflectors[mIdx];
+        deflectors[mIdx] = backup.copyWith(isFragile: true);
+        final check = BoardEngine(
+          rows: rows,
+          cols: cols,
+          initialArrows: arrows,
+          initialDeflectors: deflectors,
+        );
+        if (check.isSolvable()) {
+          fragileAdded++;
+        } else {
+          deflectors[mIdx] = backup;
+        }
+      }
+    }
+
+    // 7. Optionally place Linked Toggle Gates (Blue / Amber) on empty lane
+    // cells paired with Toggle Arrows, verified solvable without deadlocks.
+    final toggleGates = <ToggleGateEntity>[];
+    var initialGateState = const ToggleGateState(blueOpen: false, amberOpen: true);
+    if (toggleGateCount > 0 && arrows.length >= 10) {
+      final emptyCells = <GridCell>[];
+      for (var r = 0; r < rows; r++) {
+        for (var c = 0; c < cols; c++) {
+          if (!occupied[r][c]) {
+            emptyCells.add(GridCell(r, c));
+          }
+        }
+      }
+      emptyCells.shuffle(rng);
+
+      // Prefer a plain unassigned escapable arrow as the toggle trigger so
+      // players immediately see a blue/amber dot arrow to open the gate.
+      final probe = BoardEngine(
+        rows: rows,
+        cols: cols,
+        initialArrows: arrows,
+        initialDeflectors: deflectors,
+      );
+      final openArrows = probe
+          .findEscapableMoves()
+          .map((a) => indexById[a.id]!)
+          .where((i) => !assignedIndices.contains(i) && !arrows[i].isTwin)
+          .toList()
+        ..shuffle(rng);
+
+      if (emptyCells.isNotEmpty && openArrows.isNotEmpty) {
+        final gateCell = emptyCells.first;
+        final triggerIdx = openArrows.first;
+        final backupArrow = arrows[triggerIdx];
+
+        final gate = ToggleGateEntity(
+          id: 'g${levelNumber}_0',
+          row: gateCell.row,
+          col: gateCell.col,
+          group: ToggleGroup.blue,
+        );
+        toggleGates.add(gate);
+        arrows[triggerIdx] = backupArrow.copyWith(toggleGroup: ToggleGroup.blue);
+
+        final check = BoardEngine(
+          rows: rows,
+          cols: cols,
+          initialArrows: arrows,
+          initialDeflectors: deflectors,
+          initialToggleGates: toggleGates,
+          initialGateState: initialGateState,
+        );
+        if (check.isSolvable()) {
+          assignedIndices.add(triggerIdx);
+          // Optional amber counter-gate if requested & solvable.
+          if (toggleGateCount >= 2 && emptyCells.length >= 2) {
+            final amberCell = emptyCells[1];
+            final amberGate = ToggleGateEntity(
+              id: 'g${levelNumber}_1',
+              row: amberCell.row,
+              col: amberCell.col,
+              group: ToggleGroup.amber,
+            );
+            toggleGates.add(amberGate);
+            final check2 = BoardEngine(
+              rows: rows,
+              cols: cols,
+              initialArrows: arrows,
+              initialDeflectors: deflectors,
+              initialToggleGates: toggleGates,
+              initialGateState: initialGateState,
+            );
+            if (!check2.isSolvable()) {
+              toggleGates.removeLast();
+            }
+          }
+        } else {
+          toggleGates.clear();
+          arrows[triggerIdx] = backupArrow;
+        }
+      }
+    }
+
     return LevelData(
       levelNumber: levelNumber,
       rows: rows,
       cols: cols,
       arrows: arrows,
       deflectors: deflectors,
+      toggleGates: toggleGates,
+      initialGateState: initialGateState,
+      isBossLevel: isBossLevelNumber(levelNumber),
       isHandcrafted: false,
     );
   }

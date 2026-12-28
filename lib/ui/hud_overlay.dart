@@ -138,7 +138,34 @@ class _HudOverlayState extends State<HudOverlay> {
                                         letterSpacing: -0.4,
                                       ),
                                     ),
-                                    if (!hud.isDailyPuzzle && hud.levelTitle != null) ...[
+                                    if (!hud.isDailyPuzzle && hud.isBossLevel) ...[
+                                      const SizedBox(width: 7),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6.5,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: palette.starGold.withValues(
+                                            alpha: palette.isDark ? 0.22 : 0.16,
+                                          ),
+                                          borderRadius: BorderRadius.circular(8),
+                                          border: Border.all(
+                                            color: palette.starGold.withValues(alpha: 0.72),
+                                            width: 1,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          'MASTER',
+                                          style: TextStyle(
+                                            color: palette.starGold,
+                                            fontSize: 9.5,
+                                            fontWeight: FontWeight.w800,
+                                            letterSpacing: 0.7,
+                                          ),
+                                        ),
+                                      ),
+                                    ] else if (!hud.isDailyPuzzle && hud.levelTitle != null) ...[
                                       const SizedBox(width: 8),
                                       Flexible(
                                         child: Text(
@@ -155,12 +182,12 @@ class _HudOverlayState extends State<HudOverlay> {
                                   ],
                                 ),
                                 const SizedBox(height: 4),
-                                // Hairline progress indicator + subtle level score
+                                // Hairline progress indicator + subtle level score + Par pill
                                 Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     SizedBox(
-                                      width: 96,
+                                      width: 76,
                                       child: ClipRRect(
                                         borderRadius: BorderRadius.circular(4),
                                         child: LinearProgressIndicator(
@@ -168,12 +195,14 @@ class _HudOverlayState extends State<HudOverlay> {
                                           minHeight: 3.5,
                                           backgroundColor: palette.boardBorder,
                                           valueColor: AlwaysStoppedAnimation(
-                                            palette.accent,
+                                            hud.isBossLevel
+                                                ? palette.starGold
+                                                : palette.accent,
                                           ),
                                         ),
                                       ),
                                     ),
-                                    const SizedBox(width: 8),
+                                    const SizedBox(width: 7),
                                     Text(
                                       '${hud.levelScore}',
                                       style: TextStyle(
@@ -185,6 +214,14 @@ class _HudOverlayState extends State<HudOverlay> {
                                         ],
                                       ),
                                     ),
+                                    if (hud.parMoves > 0) ...[
+                                      const SizedBox(width: 7),
+                                      _ParPill(
+                                        palette: palette,
+                                        currentMoves: hud.currentMoves,
+                                        parMoves: hud.parMoves,
+                                      ),
+                                    ],
                                   ],
                                 ),
                               ],
@@ -292,6 +329,60 @@ class _HudOverlayState extends State<HudOverlay> {
             ),
           );
       },
+    );
+  }
+}
+
+class _ParPill extends StatelessWidget {
+  final ArrowPalette palette;
+  final int currentMoves;
+  final int parMoves;
+
+  const _ParPill({
+    required this.palette,
+    required this.currentMoves,
+    required this.parMoves,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isOver = currentMoves > parMoves;
+    final isAtPar = currentMoves == parMoves;
+
+    final Color bg;
+    final Color fg;
+    final Color border;
+    if (isOver) {
+      bg = palette.error.withValues(alpha: palette.isDark ? 0.16 : 0.12);
+      fg = palette.error.withValues(alpha: 0.90);
+      border = palette.error.withValues(alpha: 0.40);
+    } else if (isAtPar) {
+      bg = palette.starGold.withValues(alpha: palette.isDark ? 0.18 : 0.14);
+      fg = palette.starGold;
+      border = palette.starGold.withValues(alpha: 0.45);
+    } else {
+      bg = palette.surface;
+      fg = palette.inkSubtle;
+      border = palette.boardBorder;
+    }
+
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 180),
+      padding: const EdgeInsets.symmetric(horizontal: 6.5, vertical: 1.5),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(9),
+        border: Border.all(color: border, width: 0.9),
+      ),
+      child: Text(
+        'Par $currentMoves/$parMoves',
+        style: TextStyle(
+          color: fg,
+          fontSize: 10.5,
+          fontWeight: FontWeight.w600,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
     );
   }
 }
@@ -449,6 +540,8 @@ class _SpotlightPill extends StatelessWidget {
       'key_lock' => theme.keyArrowColor,
       'pivot' => theme.pivotArrowColor,
       'deflector' => theme.deflectorColor,
+      'fragile_mirror' => const Color(0xFF7FD8FF),
+      'toggle_gates' => const Color(0xFF42A5F5),
       'twin' => theme.twinLinkColor,
       _ => palette.accent,
     };

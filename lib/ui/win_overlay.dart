@@ -193,6 +193,38 @@ class _WinOverlayState extends State<WinOverlay> with TickerProviderStateMixin {
                       }),
                     ),
 
+                    if (hud.isBossLevel && !hud.isDailyPuzzle) ...[
+                      const SizedBox(height: 10),
+                      ScaleTransition(
+                        scale: _coinScale,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 11,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: palette.starGold.withValues(
+                              alpha: palette.isDark ? 0.24 : 0.18,
+                            ),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: palette.starGold.withValues(alpha: 0.72),
+                              width: 1.1,
+                            ),
+                          ),
+                          child: Text(
+                            '2× MASTER BONUS',
+                            style: TextStyle(
+                              color: palette.starGold,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.8,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+
                     if (_coinsEarned > 0) ...[
                       const SizedBox(height: 10),
                       ScaleTransition(
@@ -321,6 +353,40 @@ class _WinOverlayState extends State<WinOverlay> with TickerProviderStateMixin {
                         ),
                       ],
                     ),
+
+                    if (hud.parMoves > 0) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: hud.currentMoves <= hud.parMoves
+                              ? palette.starGold.withValues(
+                                  alpha: palette.isDark ? 0.14 : 0.10,
+                                )
+                              : palette.surfaceElevated,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: hud.currentMoves <= hud.parMoves
+                                ? palette.starGold.withValues(alpha: 0.38)
+                                : palette.boardBorder,
+                          ),
+                        ),
+                        child: Text(
+                          'Moves: ${hud.currentMoves} / Par ${hud.parMoves}',
+                          style: TextStyle(
+                            color: hud.currentMoves <= hud.parMoves
+                                ? palette.starGold
+                                : palette.inkMuted,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                    ],
 
                     if (unlockedSageNow) ...[
                       const SizedBox(height: 16),

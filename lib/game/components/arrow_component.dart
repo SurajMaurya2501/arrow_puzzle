@@ -601,6 +601,18 @@ class ArrowComponent extends PositionComponent with TapCallbacks, HasPaint {
     if (entity.isLocked) {
       _drawLockBadge(canvas, center, effectiveColor);
     }
+
+    if (entity.isToggleArrow && !isEscaping) {
+      final toggleColor = entity.toggleGroup == ToggleGroup.blue
+          ? const Color(0xFF42A5F5)
+          : const Color(0xFFFFB74D);
+      final dotR = (cellSize * 0.088).clamp(3.0, 5.4);
+      final badgePos = Offset(center.dx + cellSize * 0.24, center.dy - cellSize * 0.24);
+      _fillPaint.color = palette.boardSurface;
+      canvas.drawCircle(badgePos, dotR * 1.32, _fillPaint);
+      _fillPaint.color = toggleColor;
+      canvas.drawCircle(badgePos, dotR, _fillPaint);
+    }
   }
 
   void _drawPivotBadge(Canvas canvas, Offset center, Color color) {
