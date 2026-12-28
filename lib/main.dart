@@ -8,6 +8,8 @@ import 'ui/home_overlay.dart';
 import 'ui/hud_overlay.dart';
 import 'ui/lose_overlay.dart';
 import 'ui/widgets/animated_theme_background.dart';
+import 'ui/widgets/game_confirm_dialog.dart';
+import 'ui/widgets/seasonal_flyby_layer.dart';
 import 'ui/win_overlay.dart';
 
 Future<void> main() async {
@@ -23,6 +25,7 @@ Future<void> main() async {
   runApp(const ArrowFlowApp());
 }
 
+
 class ArrowFlowApp extends StatefulWidget {
   const ArrowFlowApp({super.key});
 
@@ -33,6 +36,7 @@ class ArrowFlowApp extends StatefulWidget {
 class _ArrowFlowAppState extends State<ArrowFlowApp>
     with WidgetsBindingObserver {
   late final ArrowFlowGame _game;
+  bool _isBackDialogOpen = false;
 
   @override
   void initState() {
@@ -54,6 +58,47 @@ class _ArrowFlowAppState extends State<ArrowFlowApp>
       _game.saveActiveGameIfNeeded();
     } else if (state == AppLifecycleState.resumed) {
       _game.refreshNotificationPermissionStatus();
+    }
+  }
+
+  Future<void> _handleBackPressed(BuildContext context, HudSnapshot hud) async {
+    if (_isBackDialogOpen) return;
+
+    if (hud.isOnHome) {
+      _isBackDialogOpen = true;
+      final shouldExit = await showExitGameDialog(
+        context: context,
+        palette: ArrowPalette.obsidianFlow,
+        hud: hud,
+      );
+      _isBackDialogOpen = false;
+      if (shouldExit) {
+        _game.saveActiveGameIfNeeded();
+        await SystemNavigator.pop();
+      }
+      return;
+    }
+
+    // If the level is already finished (Win/Lose overlay), head home directly.
+    if (!hud.isPlaying) {
+      _game.returnToHome();
+      return;
+    }
+
+    _isBackDialogOpen = true;
+    _game.setGuidePaused(true);
+    final shouldLeave = await showLeaveLevelDialog(
+      context: context,
+      palette: hud.palette,
+      hud: hud,
+    );
+    _isBackDialogOpen = false;
+    if (!mounted) return;
+    if (shouldLeave) {
+      _game.saveActiveGameIfNeeded();
+      _game.returnToHome();
+    } else if (_game.pendingMechanicTipNotifier.value == null) {
+      _game.setGuidePaused(false);
     }
   }
 
@@ -89,28 +134,43 @@ class _ArrowFlowAppState extends State<ArrowFlowApp>
                 surface: palette.surface,
               ),
             ),
-            home: Scaffold(
-              backgroundColor: palette.background,
-              body: Stack(
-                fit: StackFit.expand,
-                children: [
-                  Positioned.fill(
-                    child: AnimatedThemeBackground(theme: hud.palette.theme),
+            home: Builder(
+              builder: (navContext) => PopScope(
+                canPop: false,
+                onPopInvokedWithResult: (didPop, result) {
+                  if (didPop) return;
+                  _handleBackPressed(navContext, hud);
+                },
+                child: Scaffold(
+                  backgroundColor: palette.background,
+                  body: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Positioned.fill(
+                        child: AnimatedThemeBackground(theme: hud.palette.theme),
+                      ),
+                      GameWidget<ArrowFlowGame>(
+                        game: _game,
+                        overlayBuilderMap: {
+                          ArrowFlowGame.overlayHome: (context, game) =>
+                              HomeOverlay(game: game),
+                          ArrowFlowGame.overlayHud: (context, game) =>
+                              HudOverlay(game: game),
+                          ArrowFlowGame.overlayWin: (context, game) =>
+                              WinOverlay(game: game),
+                          ArrowFlowGame.overlayLose: (context, game) =>
+                              LoseOverlay(game: game),
+                        },
+                      ),
+                      SeasonalFlybyLayer(
+                        palette: palette,
+                        enabled: hud.showSeasonalEffects,
+                        triggerListenable: _game.seasonalFlybyTriggerNotifier,
+                        onBonusTap: _game.awardSeasonalBonusCoins,
+                      ),
+                    ],
                   ),
-                  GameWidget<ArrowFlowGame>(
-                    game: _game,
-                    overlayBuilderMap: {
-                      ArrowFlowGame.overlayHome: (context, game) =>
-                          HomeOverlay(game: game),
-                      ArrowFlowGame.overlayHud: (context, game) =>
-                          HudOverlay(game: game),
-                      ArrowFlowGame.overlayWin: (context, game) =>
-                          WinOverlay(game: game),
-                      ArrowFlowGame.overlayLose: (context, game) =>
-                          LoseOverlay(game: game),
-                    },
-                  ),
-                ],
+                ),
               ),
             ),
           ),

@@ -23,6 +23,7 @@ class EconomyService {
   static const int coinsForTwoStars = 35;
   static const int coinsForThreeStars = 60;
   static const int dailyClearBonusCoins = 50;
+  static const int seasonalFlybyBonusCoins = 5;
 
   /// Calculates score earned for an arrow (or twin pair) escape.
   static int scoreForEscape({

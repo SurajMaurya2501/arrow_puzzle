@@ -44,6 +44,7 @@ class HudSnapshot {
   final List<String> unlockedThemeIds;
   final bool soundEnabled;
   final bool hapticsEnabled;
+  final bool showSeasonalEffects;
   final ArrowSoundStyle soundStyle;
   final bool remindersEnabled;
   final int reminderFrequency;
@@ -112,6 +113,7 @@ class HudSnapshot {
     required this.unlockedThemeIds,
     required this.soundEnabled,
     required this.hapticsEnabled,
+    this.showSeasonalEffects = true,
     this.soundStyle = ArrowSoundStyle.zip,
     this.remindersEnabled = true,
     this.reminderFrequency = 3,
@@ -380,6 +382,7 @@ class ArrowFlowGame extends FlameGame {
   int _cachedReminderFrequency = 3;
   bool _notificationsPermitted = true;
   bool _cachedHasPromptedReminders = false;
+  bool _cachedShowSeasonalEffects = true;
   bool _isDailyPuzzle = false;
   DateTime? _dailyDate;
   String? _dailyDateKey;
@@ -425,6 +428,11 @@ class ArrowFlowGame extends FlameGame {
   final ValueNotifier<String?> pendingMechanicTipNotifier =
       ValueNotifier<String?>(null);
 
+  /// Incremented when a celebratory seasonal flyby pass should launch
+  /// immediately (e.g., on a 5x+ Flow Combo or level win).
+  final ValueNotifier<int> seasonalFlybyTriggerNotifier =
+      ValueNotifier<int>(0);
+
   ArrowFlowGame({
     LevelGenerator? levelGenerator,
     DailyPuzzleService? dailyPuzzleService,
@@ -460,6 +468,7 @@ class ArrowFlowGame extends FlameGame {
     await storage.initialize();
     feedback.soundEnabled = storage.soundEnabled;
     feedback.hapticsEnabled = storage.hapticsEnabled;
+    _cachedShowSeasonalEffects = storage.showSeasonalEffects;
     feedback.soundStyle = ArrowSoundStyle.fromId(storage.selectedSoundStyleId);
     soundStyleNotifier.value = feedback.soundStyle;
     // Preload audio pools in the background during onLoad so the home screen
@@ -802,8 +811,12 @@ class ArrowFlowGame extends FlameGame {
     overlays.add(overlayHud);
 
     if (_mode == GameMode.blitz) {
-      // Carry momentum and grant a gentle time refresh between Blitz boards.
-      _blitzSecondsLeft = math.min(90.0, _blitzSecondsLeft + 15.0);
+      // Ensure each Blitz board starts with at least the full 60s, while
+      // rewarding fast clears with a small carry-over bonus (capped at 90s).
+      _blitzSecondsLeft = math.min(
+        90.0,
+        math.max(blitzInitialSeconds, _blitzSecondsLeft + 15.0),
+      );
       _lastDisplayedSecond = _blitzSecondsLeft.ceil();
     }
 
@@ -893,6 +906,32 @@ class ArrowFlowGame extends FlameGame {
     feedback.hapticsEnabled = !feedback.hapticsEnabled;
     unawaited(storage.setHapticsEnabled(feedback.hapticsEnabled));
     _publishSnapshot();
+  }
+
+  void toggleSeasonalEffects() {
+    setShowSeasonalEffects(!_cachedShowSeasonalEffects);
+  }
+
+  void setShowSeasonalEffects(bool enabled) {
+    _cachedShowSeasonalEffects = enabled;
+    unawaited(storage.setShowSeasonalEffects(enabled));
+    _publishSnapshot();
+  }
+
+  /// Awards the seasonal flyby tap easter egg bonus coins (offline).
+  void awardSeasonalBonusCoins({
+    int amount = EconomyService.seasonalFlybyBonusCoins,
+  }) {
+    if (amount <= 0) return;
+    _cachedTotalCoins += amount;
+    unawaited(storage.addCoins(amount));
+    unawaited(feedback.playCoinTick());
+    _publishSnapshot();
+  }
+
+  void _triggerSeasonalFlyby() {
+    if (!_cachedShowSeasonalEffects) return;
+    seasonalFlybyTriggerNotifier.value += 1;
   }
 
   void selectSoundStyle(ArrowSoundStyle style, {bool preview = true}) {
@@ -1241,6 +1280,11 @@ class ArrowFlowGame extends FlameGame {
         _levelScore += escapePoints;
         unawaited(storage.setLevelScore(_levelScore));
 
+        // Trigger a celebratory seasonal flyby on every 5x+ Flow Combo milestone.
+        if (_combo >= 5 && _combo % 5 == 0) {
+          _triggerSeasonalFlyby();
+        }
+
         // Blitz Mode: +2s bonus on every 5-combo streak!
         if (_mode == GameMode.blitz && _combo > 0 && _combo % 5 == 0) {
           _blitzSecondsLeft = math.min(99.0, _blitzSecondsLeft + blitzComboBonusSeconds);
@@ -1536,6 +1580,7 @@ class ArrowFlowGame extends FlameGame {
 
     unawaited(storage.setHighScore(_score));
     unawaited(feedback.playLevelClear());
+    _triggerSeasonalFlyby();
 
     final center = Vector2(_boardRect.center.dx, _boardRect.center.dy);
     add(
@@ -1873,6 +1918,7 @@ class ArrowFlowGame extends FlameGame {
       unlockedThemeIds: storage.unlockedThemeIds,
       soundEnabled: feedback.soundEnabled,
       hapticsEnabled: feedback.hapticsEnabled,
+      showSeasonalEffects: _cachedShowSeasonalEffects,
       soundStyle: feedback.soundStyle,
       remindersEnabled: _cachedRemindersEnabled,
       reminderFrequency: _cachedReminderFrequency,

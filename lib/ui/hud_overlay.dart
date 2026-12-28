@@ -5,6 +5,7 @@ import '../game/arrow_flow_game.dart';
 import '../game/logic/arrow_model.dart';
 import '../theme/palette.dart';
 import 'overlays/how_to_play_overlay.dart';
+import 'widgets/game_confirm_dialog.dart';
 import 'widgets/theme_picker_sheet.dart';
 
 /// Thin reactive HUD overlay rendered above the live Flame Canvas.
@@ -72,6 +73,26 @@ class _HudOverlayState extends State<HudOverlay> {
     }
   }
 
+  Future<void> _confirmReturnHome(HudSnapshot hud) async {
+    if (_isModalShowing || !mounted) return;
+    HapticFeedback.selectionClick();
+    _isModalShowing = true;
+    widget.game.setGuidePaused(true);
+    final shouldLeave = await showLeaveLevelDialog(
+      context: context,
+      palette: hud.palette,
+      hud: hud,
+    );
+    _isModalShowing = false;
+    if (!mounted) return;
+    if (shouldLeave) {
+      widget.game.saveActiveGameIfNeeded();
+      widget.game.returnToHome();
+    } else if (widget.game.pendingMechanicTipNotifier.value == null) {
+      widget.game.setGuidePaused(false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final game = widget.game;
@@ -95,7 +116,7 @@ class _HudOverlayState extends State<HudOverlay> {
                             palette: palette,
                             icon: Icons.chevron_left_rounded,
                             tooltip: 'Home',
-                            onTap: game.returnToHome,
+                            onTap: () => _confirmReturnHome(hud),
                           ),
                           const SizedBox(width: 10),
                           Expanded(

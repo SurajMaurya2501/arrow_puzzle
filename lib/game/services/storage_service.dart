@@ -165,6 +165,7 @@ class StorageService {
   static const _kSelectedTheme = 'af_selected_theme';
   static const _kSoundEnabled = 'af_sound_enabled';
   static const _kHapticsEnabled = 'af_haptics_enabled';
+  static const _kShowSeasonalEffects = 'af_show_seasonal_effects';
   static const _kSelectedSoundStyle = 'af_selected_sound_style';
   static const _kHasSeenGuide = 'af_has_seen_guide';
   static const _kSeenMechanics = 'af_seen_mechanics';
@@ -214,6 +215,7 @@ class StorageService {
 
   bool get soundEnabled => _prefs?.getBool(_kSoundEnabled) ?? true;
   bool get hapticsEnabled => _prefs?.getBool(_kHapticsEnabled) ?? true;
+  bool get showSeasonalEffects => _prefs?.getBool(_kShowSeasonalEffects) ?? true;
   String get selectedSoundStyleId {
     final stored = _prefs?.getString(_kSelectedSoundStyle);
     return ArrowSoundStyle.fromId(stored).id;
@@ -272,6 +274,10 @@ class StorageService {
 
   Future<void> setHapticsEnabled(bool enabled) async {
     await _prefs?.setBool(_kHapticsEnabled, enabled);
+  }
+
+  Future<void> setShowSeasonalEffects(bool enabled) async {
+    await _prefs?.setBool(_kShowSeasonalEffects, enabled);
   }
 
   Future<void> setSelectedSoundStyle(String styleId) async {

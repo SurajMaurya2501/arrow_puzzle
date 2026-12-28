@@ -492,6 +492,18 @@ class _HomeOverlayState extends State<HomeOverlay>
                                 ),
                                 _UtilityIconButton(
                                   palette: palette,
+                                  icon: hud.showSeasonalEffects
+                                      ? Icons.auto_awesome_rounded
+                                      : Icons.auto_awesome_outlined,
+                                  tooltip: 'Seasonal Effects',
+                                  active: hud.showSeasonalEffects,
+                                  onTap: () {
+                                    HapticFeedback.selectionClick();
+                                    widget.game.toggleSeasonalEffects();
+                                  },
+                                ),
+                                _UtilityIconButton(
+                                  palette: palette,
                                   icon: Icons.storefront_rounded,
                                   tooltip: 'Arrow Shop',
                                   active: true,
