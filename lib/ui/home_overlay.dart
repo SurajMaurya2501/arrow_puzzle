@@ -14,8 +14,7 @@ import 'overlays/daily_calendar_overlay.dart';
 import 'overlays/how_to_play_overlay.dart';
 import 'overlays/stats_overlay.dart';
 import 'widgets/animated_theme_background.dart';
-import 'widgets/sound_picker_sheet.dart';
-import 'widgets/theme_picker_sheet.dart';
+import 'widgets/settings_sheet.dart';
 
 /// Live animated home overlay powered by [HomeBackgroundPainter] inside a
 /// [RepaintBoundary] with staggered entrance, breathing CTA, and smooth exit.
@@ -269,25 +268,22 @@ class _HomeOverlayState extends State<HomeOverlay>
                   padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 20),
                   child: Column(
                     children: [
-                      // Minimal top bar: theme dots + sleek coin pill / best whisper.
+                      // Minimal top bar: coins & best score on left, Help & Settings on right.
                       _StaggeredSlot(
                         animation: _staggerFade(0.0, 0.45),
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            _ThemeDots(
-                              palette: palette,
-                              selectedId: hud.palette.id,
-                              unlockedIds: hud.unlockedThemeIds,
-                              onSelect: (id) {
-                                HapticFeedback.selectionClick();
-                                widget.game.selectTheme(id);
-                              },
-                            ),
                             Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
+                                _CoinPill(
+                                  palette: palette,
+                                  coins: hud.totalCoins,
+                                  onTap: _openShop,
+                                ),
                                 if (bestValue > 0) ...[
+                                  const SizedBox(width: 8),
                                   Container(
                                     padding: const EdgeInsets.symmetric(
                                       horizontal: 10,
@@ -313,12 +309,29 @@ class _HomeOverlayState extends State<HomeOverlay>
                                       ),
                                     ),
                                   ),
-                                  const SizedBox(width: 8),
                                 ],
-                                _CoinPill(
+                              ],
+                            ),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _UtilityIconButton(
                                   palette: palette,
-                                  coins: hud.totalCoins,
-                                  onTap: _openShop,
+                                  icon: Icons.help_outline_rounded,
+                                  tooltip: 'How to Play',
+                                  active: true,
+                                  onTap: _openGuide,
+                                ),
+                                const SizedBox(width: 8),
+                                _UtilityIconButton(
+                                  palette: palette,
+                                  icon: Icons.settings_rounded,
+                                  tooltip: 'Settings',
+                                  active: true,
+                                  onTap: () => showSettingsSheet(
+                                    context: context,
+                                    game: widget.game,
+                                  ),
                                 ),
                               ],
                             ),
@@ -371,62 +384,10 @@ class _HomeOverlayState extends State<HomeOverlay>
 
                       const Spacer(flex: 3),
 
-                      // Primary breathing CTA.
+                      // Zone 3: Mode selector + Primary breathing CTA.
                       _StaggeredSlot(
-                        animation: _staggerFade(0.32, 0.82),
-                        offsetY: 26,
-                        child: Builder(
-                          builder: (context) {
-                            final canResume = hud.hasSavedBoard &&
-                                hud.savedBoardMode == hud.mode;
-                            final ctaLabel = canResume
-                                ? 'Resume · Level ${hud.levelNumber}'
-                                : (hud.mode == GameMode.blitz
-                                    ? 'Start Blitz · 60s'
-                                    : (hud.levelNumber > 1
-                                        ? 'Continue · Level ${hud.levelNumber}'
-                                        : 'Start'));
-                            final ctaSubtitle = canResume
-                                ? '${hud.savedArrowsLeft} arrow${hud.savedArrowsLeft == 1 ? '' : 's'} left'
-                                : null;
-
-                            return _PrimaryActionButton(
-                              palette: palette,
-                              pulseAnimation: _pulseController,
-                              pressed: _ctaPressed,
-                              label: ctaLabel,
-                              subtitle: ctaSubtitle,
-                              onPressChanged: (down) {
-                                if (_ctaPressed != down) {
-                                  setState(() => _ctaPressed = down);
-                                }
-                              },
-                              onTap: () => _launchGame(mode: hud.mode),
-                            );
-                          },
-                        ),
-                      ),
-
-                      const SizedBox(height: 12),
-
-                      // Compact Daily Puzzle entry pill below main CTA.
-                      _StaggeredSlot(
-                        animation: _staggerFade(0.40, 0.90),
-                        offsetY: 18,
-                        child: _DailyPillButton(
-                          palette: palette,
-                          isCompleted: hud.isTodayDailyCompleted,
-                          streak: hud.currentDailyStreak,
-                          onTap: _openDailyCalendar,
-                        ),
-                      ),
-
-                      const SizedBox(height: 16),
-
-                      // Secondary controls: Zen/Blitz pill + compact utility icons.
-                      _StaggeredSlot(
-                        animation: _staggerFade(0.48, 1.0),
-                        offsetY: 18,
+                        animation: _staggerFade(0.30, 0.82),
+                        offsetY: 24,
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
@@ -439,115 +400,58 @@ class _HomeOverlayState extends State<HomeOverlay>
                               },
                             ),
                             const SizedBox(height: 16),
-                            Wrap(
-                              alignment: WrapAlignment.center,
-                              spacing: 10,
-                              runSpacing: 10,
-                              children: [
-                                _UtilityIconButton(
+                            Builder(
+                              builder: (context) {
+                                final canResume = hud.hasSavedBoard &&
+                                    hud.savedBoardMode == hud.mode;
+                                final ctaLabel = canResume
+                                    ? 'Resume · Level ${hud.levelNumber}'
+                                    : (hud.mode == GameMode.blitz
+                                        ? 'Start Blitz · 60s'
+                                        : (hud.levelNumber > 1
+                                            ? 'Continue · Level ${hud.levelNumber}'
+                                            : 'Start'));
+                                final ctaSubtitle = canResume
+                                    ? '${hud.savedArrowsLeft} arrow${hud.savedArrowsLeft == 1 ? '' : 's'} left'
+                                    : null;
+
+                                return _PrimaryActionButton(
                                   palette: palette,
-                                  icon: hud.soundEnabled
-                                      ? Icons.volume_up_rounded
-                                      : Icons.volume_off_rounded,
-                                  tooltip: 'Sound',
-                                  active: hud.soundEnabled,
-                                  onTap: () {
-                                    HapticFeedback.selectionClick();
-                                    widget.game.toggleSound();
+                                  pulseAnimation: _pulseController,
+                                  pressed: _ctaPressed,
+                                  label: ctaLabel,
+                                  subtitle: ctaSubtitle,
+                                  onPressChanged: (down) {
+                                    if (_ctaPressed != down) {
+                                      setState(() => _ctaPressed = down);
+                                    }
                                   },
-                                ),
-                                _UtilityIconButton(
-                                  palette: palette,
-                                  icon: Icons.music_note_rounded,
-                                  tooltip: 'Exit Sound',
-                                  active: hud.soundEnabled,
-                                  onTap: () => showSoundPickerSheet(
-                                    context: context,
-                                    game: widget.game,
-                                  ),
-                                ),
-                                _UtilityIconButton(
-                                  palette: palette,
-                                  icon: hud.hapticsEnabled
-                                      ? Icons.vibration_rounded
-                                      : Icons.smartphone_rounded,
-                                  tooltip: 'Haptics',
-                                  active: hud.hapticsEnabled,
-                                  onTap: () {
-                                    HapticFeedback.selectionClick();
-                                    widget.game.toggleHaptics();
-                                  },
-                                ),
-                                _UtilityIconButton(
-                                  palette: palette,
-                                  icon: Icons.palette_outlined,
-                                  tooltip: 'Theme',
-                                  active: true,
-                                  onTap: () => showThemePickerSheet(
-                                    context: context,
-                                    selectedThemeIdListenable:
-                                        widget.game.themeIdNotifier,
-                                    onSelectTheme: widget.game.selectTheme,
-                                  ),
-                                ),
-                                _UtilityIconButton(
-                                  palette: palette,
-                                  icon: hud.showSeasonalEffects
-                                      ? Icons.auto_awesome_rounded
-                                      : Icons.auto_awesome_outlined,
-                                  tooltip: 'Seasonal Effects',
-                                  active: hud.showSeasonalEffects,
-                                  onTap: () {
-                                    HapticFeedback.selectionClick();
-                                    widget.game.toggleSeasonalEffects();
-                                  },
-                                ),
-                                _UtilityIconButton(
-                                  palette: palette,
-                                  icon: Icons.storefront_rounded,
-                                  tooltip: 'Arrow Shop',
-                                  active: true,
-                                  onTap: _openShop,
-                                ),
-                                _UtilityIconButton(
-                                  palette: palette,
-                                  icon: Icons.grid_view_rounded,
-                                  tooltip: 'Levels',
-                                  active: true,
-                                  onTap: () => _openLevelSelect(hud),
-                                ),
-                                _UtilityIconButton(
-                                  palette: palette,
-                                  icon: Icons.emoji_events_outlined,
-                                  tooltip: 'Stats',
-                                  active: true,
-                                  onTap: _openStats,
-                                ),
-                                _UtilityIconButton(
-                                  palette: palette,
-                                  icon: Icons.help_outline_rounded,
-                                  tooltip: 'How to Play',
-                                  active: true,
-                                  onTap: _openGuide,
-                                ),
-                              ],
+                                  onTap: () => _launchGame(mode: hud.mode),
+                                );
+                              },
                             ),
-                            if (hud.hasPromptedReminders &&
-                                !hud.notificationsPermitted) ...[
-                              const SizedBox(height: 14),
-                              _EnableNotificationsPill(
-                                palette: palette,
-                                onTap: () {
-                                  HapticFeedback.selectionClick();
-                                  widget.game.enableNotificationsFromHome();
-                                },
-                              ),
-                            ],
                           ],
                         ),
                       ),
 
-                      const Spacer(),
+                      const Spacer(flex: 2),
+
+                      // Floating 4-item game navigation dock.
+                      _StaggeredSlot(
+                        animation: _staggerFade(0.46, 1.0),
+                        offsetY: 18,
+                        child: _HomeBottomDock(
+                          palette: palette,
+                          isDailyCompleted: hud.isTodayDailyCompleted,
+                          dailyStreak: hud.currentDailyStreak,
+                          onLevels: () => _openLevelSelect(hud),
+                          onDaily: _openDailyCalendar,
+                          onShop: _openShop,
+                          onStats: _openStats,
+                        ),
+                      ),
+
+                      const SizedBox(height: 6),
                     ],
                   ),
                 ),
@@ -885,12 +789,109 @@ class _ModeSelector extends StatelessWidget {
   }
 }
 
-class _EnableNotificationsPill extends StatelessWidget {
+class _HomeBottomDock extends StatelessWidget {
   final ArrowPalette palette;
+  final bool isDailyCompleted;
+  final int dailyStreak;
+  final VoidCallback onLevels;
+  final VoidCallback onDaily;
+  final VoidCallback onShop;
+  final VoidCallback onStats;
+
+  const _HomeBottomDock({
+    required this.palette,
+    required this.isDailyCompleted,
+    required this.dailyStreak,
+    required this.onLevels,
+    required this.onDaily,
+    required this.onShop,
+    required this.onStats,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      constraints: const BoxConstraints(maxWidth: 360),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: palette.surface.withValues(alpha: 0.88),
+        borderRadius: BorderRadius.circular(26),
+        border: Border.all(
+          color: palette.boardBorder.withValues(alpha: 0.95),
+          width: 1.2,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: palette.shadow,
+            blurRadius: 20,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: _HomeDockTab(
+              palette: palette,
+              icon: Icons.grid_view_rounded,
+              label: 'Levels',
+              onTap: onLevels,
+            ),
+          ),
+          Expanded(
+            child: _HomeDockTab(
+              palette: palette,
+              icon: isDailyCompleted
+                  ? Icons.check_circle_rounded
+                  : Icons.calendar_today_rounded,
+              label: 'Daily',
+              accentIcon: isDailyCompleted,
+              showDot: !isDailyCompleted,
+              badgeText: isDailyCompleted && dailyStreak > 0
+                  ? '🔥$dailyStreak'
+                  : null,
+              onTap: onDaily,
+            ),
+          ),
+          Expanded(
+            child: _HomeDockTab(
+              palette: palette,
+              icon: Icons.storefront_rounded,
+              label: 'Shop',
+              onTap: onShop,
+            ),
+          ),
+          Expanded(
+            child: _HomeDockTab(
+              palette: palette,
+              icon: Icons.emoji_events_rounded,
+              label: 'Stats',
+              onTap: onStats,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HomeDockTab extends StatelessWidget {
+  final ArrowPalette palette;
+  final IconData icon;
+  final String label;
+  final bool accentIcon;
+  final bool showDot;
+  final String? badgeText;
   final VoidCallback onTap;
 
-  const _EnableNotificationsPill({
+  const _HomeDockTab({
     required this.palette,
+    required this.icon,
+    required this.label,
+    this.accentIcon = false,
+    this.showDot = false,
+    this.badgeText,
     required this.onTap,
   });
 
@@ -898,116 +899,75 @@ class _EnableNotificationsPill extends StatelessWidget {
   Widget build(BuildContext context) {
     return Material(
       color: Colors.transparent,
+      borderRadius: BorderRadius.circular(18),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(20),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-          decoration: BoxDecoration(
-            color: palette.accent.withValues(alpha: palette.isDark ? 0.16 : 0.12),
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: palette.accent.withValues(alpha: 0.48),
-              width: 1.2,
-            ),
-          ),
-          child: Row(
+        borderRadius: BorderRadius.circular(18),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                Icons.notifications_active_outlined,
-                size: 16,
-                color: palette.accent,
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Icon(
+                    icon,
+                    size: 22,
+                    color: accentIcon ? palette.accent : palette.ink,
+                  ),
+                  if (showDot)
+                    Positioned(
+                      right: -3,
+                      top: -2,
+                      child: Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          color: palette.accent,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ),
+                  if (badgeText != null)
+                    Positioned(
+                      right: -14,
+                      top: -6,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: palette.surfaceElevated,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: palette.starGold.withValues(alpha: 0.55),
+                          ),
+                        ),
+                        child: Text(
+                          badgeText!,
+                          style: TextStyle(
+                            color: palette.starGold,
+                            fontSize: 9,
+                            fontWeight: FontWeight.w700,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
               ),
-              const SizedBox(width: 7),
+              const SizedBox(height: 4),
               Text(
-                'Enable Notifications',
+                label,
                 style: TextStyle(
-                  color: palette.ink,
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _DailyPillButton extends StatelessWidget {
-  final ArrowPalette palette;
-  final bool isCompleted;
-  final int streak;
-  final VoidCallback onTap;
-
-  const _DailyPillButton({
-    required this.palette,
-    required this.isCompleted,
-    required this.streak,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: palette.surface.withValues(alpha: 0.80),
-      borderRadius: BorderRadius.circular(20),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(20),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: isCompleted
-                  ? palette.accent.withValues(alpha: 0.45)
-                  : palette.boardBorder,
-              width: 1.2,
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                isCompleted
-                    ? Icons.check_circle_rounded
-                    : Icons.calendar_today_rounded,
-                size: 15,
-                color: isCompleted ? palette.accent : palette.ink,
-              ),
-              const SizedBox(width: 7),
-              Text(
-                'Daily',
-                style: TextStyle(
-                  color: palette.ink,
-                  fontSize: 13.5,
+                  color: palette.inkMuted,
+                  fontSize: 11.5,
                   fontWeight: FontWeight.w600,
                   letterSpacing: 0.1,
                 ),
               ),
-              const SizedBox(width: 6),
-              if (!isCompleted)
-                Container(
-                  width: 7,
-                  height: 7,
-                  decoration: BoxDecoration(
-                    color: palette.accent,
-                    shape: BoxShape.circle,
-                  ),
-                )
-              else if (streak > 0)
-                Text(
-                  '🔥 $streak',
-                  style: TextStyle(
-                    color: palette.starGold,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
             ],
           ),
         ),
@@ -1096,63 +1056,6 @@ class _UtilityIconButton extends StatelessWidget {
         padding: EdgeInsets.zero,
       ),
       icon: Icon(icon, size: 19),
-    );
-  }
-}
-
-class _ThemeDots extends StatelessWidget {
-  final ArrowPalette palette;
-  final String selectedId;
-  final List<String> unlockedIds;
-  final ValueChanged<String> onSelect;
-
-  const _ThemeDots({
-    required this.palette,
-    required this.selectedId,
-    required this.unlockedIds,
-    required this.onSelect,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-      decoration: BoxDecoration(
-        color: palette.surface.withValues(alpha: 0.72),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: palette.boardBorder.withValues(alpha: 0.8)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: ArrowPalette.all.map((p) {
-          final unlocked = unlockedIds.contains(p.id);
-          final selected = p.id == selectedId;
-          return GestureDetector(
-            onTap: unlocked ? () => onSelect(p.id) : null,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                width: selected ? 18 : 15,
-                height: selected ? 18 : 15,
-                decoration: BoxDecoration(
-                  color: unlocked ? p.background : palette.boardBorder,
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: selected
-                        ? palette.accent
-                        : p.inkMuted.withValues(alpha: 0.45),
-                    width: selected ? 2.2 : 1.1,
-                  ),
-                ),
-                child: unlocked
-                    ? null
-                    : Icon(Icons.lock_rounded, size: 9, color: palette.inkMuted),
-              ),
-            ),
-          );
-        }).toList(),
-      ),
     );
   }
 }
