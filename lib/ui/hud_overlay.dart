@@ -186,18 +186,22 @@ class _HudOverlayState extends State<HudOverlay> {
                                 Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    SizedBox(
-                                      width: 76,
-                                      child: ClipRRect(
-                                        borderRadius: BorderRadius.circular(4),
-                                        child: LinearProgressIndicator(
-                                          value: hud.progress,
-                                          minHeight: 3.5,
-                                          backgroundColor: palette.boardBorder,
-                                          valueColor: AlwaysStoppedAnimation(
-                                            hud.isBossLevel
-                                                ? palette.starGold
-                                                : palette.accent,
+                                    Flexible(
+                                      child: ConstrainedBox(
+                                        constraints: const BoxConstraints(
+                                          maxWidth: 76,
+                                        ),
+                                        child: ClipRRect(
+                                          borderRadius: BorderRadius.circular(4),
+                                          child: LinearProgressIndicator(
+                                            value: hud.progress,
+                                            minHeight: 3.5,
+                                            backgroundColor: palette.boardBorder,
+                                            valueColor: AlwaysStoppedAnimation(
+                                              hud.isBossLevel
+                                                  ? palette.starGold
+                                                  : palette.accent,
+                                            ),
                                           ),
                                         ),
                                       ),

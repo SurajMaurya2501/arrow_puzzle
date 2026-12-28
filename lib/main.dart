@@ -25,7 +25,6 @@ Future<void> main() async {
   runApp(const ArrowFlowApp());
 }
 
-
 class ArrowFlowApp extends StatefulWidget {
   const ArrowFlowApp({super.key});
 
@@ -147,7 +146,9 @@ class _ArrowFlowAppState extends State<ArrowFlowApp>
                     fit: StackFit.expand,
                     children: [
                       Positioned.fill(
-                        child: AnimatedThemeBackground(theme: hud.palette.theme),
+                        child: AnimatedThemeBackground(
+                          theme: hud.palette.theme,
+                        ),
                       ),
                       GameWidget<ArrowFlowGame>(
                         game: _game,
