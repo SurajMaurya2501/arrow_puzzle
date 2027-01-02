@@ -69,13 +69,6 @@ const List<_GuideSlideData> _kExtraMechanicSlides = [
     badgeLabel: 'MECHANIC',
     index: 5,
   ),
-  _GuideSlideData(
-    key: 'toggle_gates',
-    title: 'Toggle Gates',
-    description: 'Free a tagged arrow to flip Blue and Amber gates.',
-    badgeLabel: 'MECHANIC',
-    index: 6,
-  ),
 ];
 
 /// Returns the slide metadata matching a mechanic key, or `null` if unknown.
@@ -547,7 +540,6 @@ class _HowToPlayOverlayState extends State<HowToPlayOverlay> {
       'pivot' => theme.pivotArrowColor,
       'deflector' => theme.deflectorColor,
       'fragile_mirror' => const Color(0xFF7FD8FF),
-      'toggle_gates' => const Color(0xFF42A5F5),
       'twin' => theme.twinLinkColor,
       _ => palette.accent,
     };
@@ -774,8 +766,6 @@ class _MiniMechanicPainter extends CustomPainter {
         _paintDeflector(canvas, size, cell, cellCenter, t);
       case 'fragile_mirror':
         _paintFragileMirror(canvas, size, cell, cellCenter, t);
-      case 'toggle_gates':
-        _paintToggleGates(canvas, size, cell, cellCenter, t);
       case 'twin':
         _paintTwin(canvas, size, cell, cellCenter, t);
     }
@@ -1260,74 +1250,6 @@ class _MiniMechanicPainter extends CustomPainter {
         cell: cell,
         angle: angle,
         color: palette.theme.standardArrowColor.withValues(alpha: opacity),
-      );
-    }
-  }
-
-  // ---------------------------------------------------------------------------
-  // Extra Slide: Linked Toggle Gates (Blue / Amber)
-  // ---------------------------------------------------------------------------
-  void _paintToggleGates(
-    Canvas canvas,
-    Size size,
-    double cell,
-    Offset Function(int, int) cellCenter,
-    double t,
-  ) {
-    final triggerHome = cellCenter(1, 0);
-    final gateHome = cellCenter(1, 2);
-    const blue = Color(0xFF42A5F5);
-    const amber = Color(0xFFFFB74D);
-
-    final flipped = t >= 0.46;
-    final gateRect = RRect.fromRectAndRadius(
-      Rect.fromCenter(center: gateHome, width: cell * 0.68, height: cell * 0.34),
-      Radius.circular(cell * 0.12),
-    );
-    canvas.drawRRect(
-      gateRect,
-      flipped
-          ? (Paint()
-            ..color = blue.withValues(alpha: 0.35)
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 2.0)
-          : (Paint()
-            ..color = blue.withValues(alpha: 0.85)
-            ..style = PaintingStyle.fill),
-    );
-
-    final amberHome = cellCenter(2, 2);
-    final amberRect = RRect.fromRectAndRadius(
-      Rect.fromCenter(center: amberHome, width: cell * 0.68, height: cell * 0.34),
-      Radius.circular(cell * 0.12),
-    );
-    canvas.drawRRect(
-      amberRect,
-      !flipped
-          ? (Paint()
-            ..color = amber.withValues(alpha: 0.35)
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 2.0)
-          : (Paint()
-            ..color = amber.withValues(alpha: 0.85)
-            ..style = PaintingStyle.fill),
-    );
-
-    if (t < 0.56) {
-      final p = t >= 0.14 ? ((t - 0.14) / 0.42).clamp(0.0, 1.0) : 0.0;
-      final pos = triggerHome + Offset(0, -p * cell * 1.4);
-      final opacity = (1.0 - p * 0.85).clamp(0.0, 1.0);
-      _drawArrow(
-        canvas,
-        center: pos,
-        cell: cell,
-        angle: -math.pi / 2,
-        color: palette.theme.standardArrowColor.withValues(alpha: opacity),
-      );
-      canvas.drawCircle(
-        pos + Offset(cell * 0.22, -cell * 0.22),
-        cell * 0.08,
-        Paint()..color = blue.withValues(alpha: opacity),
       );
     }
   }

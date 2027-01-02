@@ -119,52 +119,6 @@ void main() {
     });
   });
 
-  group('Linked Toggle Gates', () {
-    test('blocks when closed, flips on toggle arrow escape, and undo restores state', () {
-      final engine = BoardEngine(
-        rows: 3,
-        cols: 4,
-        initialToggleGates: const [
-          ToggleGateEntity(id: 'g_blue', row: 1, col: 2, group: ToggleGroup.blue),
-          ToggleGateEntity(id: 'g_amber', row: 2, col: 2, group: ToggleGroup.amber),
-        ],
-        initialGateState: const ToggleGateState(blueOpen: false, amberOpen: true),
-        initialArrows: const [
-          ArrowEntity(id: 'blocked_by_blue', row: 1, col: 1, direction: Direction.right),
-          ArrowEntity(
-            id: 'blue_switch',
-            row: 0,
-            col: 0,
-            direction: Direction.up,
-            toggleGroup: ToggleGroup.blue,
-          ),
-        ],
-      );
-
-      // Initially blue gate is closed -> tapping arrow is blocked by gate.
-      final blockedRes = engine.tapArrow('blocked_by_blue');
-      expect(blockedRes.kind, TapOutcomeKind.blocked);
-      expect(blockedRes.blockedByGate, ToggleGroup.blue);
-
-      // Escape blue toggle arrow -> flips both gates opposite.
-      final toggleRes = engine.tapArrow('blue_switch');
-      expect(toggleRes.kind, TapOutcomeKind.cleared);
-      expect(toggleRes.flippedGates, isTrue);
-      expect(engine.gateState.blueOpen, isTrue);
-      expect(engine.gateState.amberOpen, isFalse);
-
-      // Now blocked_by_blue escapes freely!
-      final clearRes = engine.tapArrow('blocked_by_blue');
-      expect(clearRes.kind, TapOutcomeKind.cleared);
-
-      // Undo restores arrow and previous gate state.
-      engine.undo();
-      engine.undo();
-      expect(engine.gateState.blueOpen, isFalse);
-      expect(engine.gateState.amberOpen, isTrue);
-    });
-  });
-
   group('Master / Boss Levels (10, 20, 30)', () {
     test('boss levels have isBossLevel, larger grid, depth, solvability, and 2x coins', () {
       const gen = LevelGenerator();
@@ -193,7 +147,6 @@ void main() {
         if (level.hasPivots) activeMechanics++;
         if (level.hasTwins) activeMechanics++;
         if (level.hasFragileMirrors) activeMechanics++;
-        if (level.hasToggleGates) activeMechanics++;
         expect(
           activeMechanics,
           greaterThanOrEqualTo(3),

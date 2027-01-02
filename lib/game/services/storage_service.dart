@@ -24,8 +24,6 @@ class SavedBoardState {
   final int totalArrows;
   final List<ArrowEntity> arrows;
   final List<DeflectorEntity> deflectors;
-  final List<ToggleGateEntity> toggleGates;
-  final ToggleGateState gateState;
   final int heartsLeft;
   final int mistakesMade;
   final int hintsUsed;
@@ -49,8 +47,6 @@ class SavedBoardState {
     required this.totalArrows,
     required this.arrows,
     this.deflectors = const [],
-    this.toggleGates = const [],
-    this.gateState = const ToggleGateState(),
     required this.heartsLeft,
     this.mistakesMade = 0,
     this.hintsUsed = 0,
@@ -87,9 +83,6 @@ class SavedBoardState {
         'totalArrows': totalArrows,
         'arrows': arrows.map((a) => a.toJson()).toList(),
         'deflectors': deflectors.map((d) => d.toJson()).toList(),
-        if (toggleGates.isNotEmpty)
-          'toggleGates': toggleGates.map((g) => g.toJson()).toList(),
-        'gateState': gateState.toJson(),
         'heartsLeft': heartsLeft,
         'mistakesMade': mistakesMade,
         'hintsUsed': hintsUsed,
@@ -131,18 +124,6 @@ class SavedBoardState {
             .toList()
         : <DeflectorEntity>[];
 
-    final rawToggleGates = json['toggleGates'];
-    final toggleGates = rawToggleGates is List
-        ? rawToggleGates
-            .map((e) => ToggleGateEntity.fromJson(Map<String, dynamic>.from(e as Map)))
-            .toList()
-        : <ToggleGateEntity>[];
-
-    final rawGateState = json['gateState'];
-    final gateState = rawGateState is Map
-        ? ToggleGateState.fromJson(Map<String, dynamic>.from(rawGateState))
-        : const ToggleGateState();
-
     final rawHistory = json['undoHistory'];
     final undoHistory = rawHistory is List
         ? rawHistory
@@ -166,8 +147,6 @@ class SavedBoardState {
       totalArrows: totalArrows < arrows.length ? arrows.length : totalArrows,
       arrows: arrows,
       deflectors: deflectors,
-      toggleGates: toggleGates,
-      gateState: gateState,
       heartsLeft: json['heartsLeft'] as int,
       mistakesMade: (json['mistakesMade'] as int?) ?? 0,
       hintsUsed: (json['hintsUsed'] as int?) ?? 0,

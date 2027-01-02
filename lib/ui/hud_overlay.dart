@@ -545,7 +545,6 @@ class _SpotlightPill extends StatelessWidget {
       'pivot' => theme.pivotArrowColor,
       'deflector' => theme.deflectorColor,
       'fragile_mirror' => const Color(0xFF7FD8FF),
-      'toggle_gates' => const Color(0xFF42A5F5),
       'twin' => theme.twinLinkColor,
       _ => palette.accent,
     };

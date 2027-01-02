@@ -608,8 +608,6 @@ class LevelGenerator {
         cols: chosen.cols,
         arrows: chosen.arrows,
         deflectors: chosen.deflectors,
-        toggleGates: chosen.toggleGates,
-        initialGateState: chosen.initialGateState,
         isHandcrafted: false,
         title: title,
       ),
@@ -628,7 +626,6 @@ class LevelGenerator {
     final deflectorCount =
         boss ? max(2, _deflectorCount(levelNumber)) : _deflectorCount(levelNumber);
     final fragileMirrorCount = _fragileMirrorCount(levelNumber);
-    final toggleGateCount = _toggleGateCount(levelNumber);
     final twinPairCount =
         boss ? max(1, _twinPairCount(levelNumber)) : _twinPairCount(levelNumber);
     final keyLockPairs =
@@ -644,7 +641,6 @@ class LevelGenerator {
       targetCount: targetCount,
       deflectorCount: deflectorCount,
       fragileMirrorCount: fragileMirrorCount,
-      toggleGateCount: toggleGateCount,
       twinPairCount: twinPairCount,
       keyLockPairs: keyLockPairs,
       pivotCount: pivotCount,
@@ -668,7 +664,6 @@ class LevelGenerator {
     required int targetCount,
     required int deflectorCount,
     int fragileMirrorCount = 0,
-    int toggleGateCount = 0,
     required int twinPairCount,
     required int keyLockPairs,
     required int pivotCount,
@@ -705,7 +700,6 @@ class LevelGenerator {
         targetCount: targetCount,
         deflectorCount: deflectorCount,
         fragileMirrorCount: fragileMirrorCount,
-        toggleGateCount: toggleGateCount,
         twinPairCount: twinPairCount,
         keyLockPairs: keyLockPairs,
         pivotCount: pivotCount,
@@ -798,12 +792,6 @@ class LevelGenerator {
     return 2;
   }
 
-  int _toggleGateCount(int levelNumber) {
-    if (levelNumber < 16) return 0;
-    if (levelNumber < 26) return 1;
-    return 2;
-  }
-
   int _twinPairCount(int levelNumber) {
     if (levelNumber < 8) return 0;
     if (levelNumber < 14) return 1;
@@ -832,7 +820,6 @@ class LevelGenerator {
     required int targetCount,
     required int deflectorCount,
     int fragileMirrorCount = 0,
-    int toggleGateCount = 0,
     required int twinPairCount,
     required int keyLockPairs,
     required int pivotCount,
@@ -1195,14 +1182,12 @@ class LevelGenerator {
       ];
 
       var added = 0;
-      final isBoss = isBossLevelNumber(levelNumber);
       for (final idx in prioritized) {
-        // On Boss levels, allow converting excess open arrows beyond
-        // maxOpeningTarget into blocked pivots so the opening bottleneck stays
-        // tightly at 1-2 moves even on larger 8x11 / 8x12 grids.
-        final mustTighten = isBoss &&
-            added < excessOpen &&
-            openEscapable.contains(idx);
+        // Allow converting excess open arrows beyond maxOpeningTarget into
+        // blocked pivots so larger procedural boards keep a tight 1–2 move
+        // opening bottleneck without burning through 80 retry attempts.
+        final mustTighten =
+            added < excessOpen && openEscapable.contains(idx);
         if (added >= pivotCount && !mustTighten) break;
         final original = arrows[idx];
 
@@ -1254,97 +1239,12 @@ class LevelGenerator {
       }
     }
 
-    // 7. Optionally place Linked Toggle Gates (Blue / Amber) on empty lane
-    // cells paired with Toggle Arrows, verified solvable without deadlocks.
-    final toggleGates = <ToggleGateEntity>[];
-    var initialGateState = const ToggleGateState(blueOpen: false, amberOpen: true);
-    if (toggleGateCount > 0 && arrows.length >= 10) {
-      final emptyCells = <GridCell>[];
-      for (var r = 0; r < rows; r++) {
-        for (var c = 0; c < cols; c++) {
-          if (!occupied[r][c]) {
-            emptyCells.add(GridCell(r, c));
-          }
-        }
-      }
-      emptyCells.shuffle(rng);
-
-      // Prefer a plain unassigned escapable arrow as the toggle trigger so
-      // players immediately see a blue/amber dot arrow to open the gate.
-      final probe = BoardEngine(
-        rows: rows,
-        cols: cols,
-        initialArrows: arrows,
-        initialDeflectors: deflectors,
-      );
-      final openArrows = probe
-          .findEscapableMoves()
-          .map((a) => indexById[a.id]!)
-          .where((i) => !assignedIndices.contains(i) && !arrows[i].isTwin)
-          .toList()
-        ..shuffle(rng);
-
-      if (emptyCells.isNotEmpty && openArrows.isNotEmpty) {
-        final gateCell = emptyCells.first;
-        final triggerIdx = openArrows.first;
-        final backupArrow = arrows[triggerIdx];
-
-        final gate = ToggleGateEntity(
-          id: 'g${levelNumber}_0',
-          row: gateCell.row,
-          col: gateCell.col,
-          group: ToggleGroup.blue,
-        );
-        toggleGates.add(gate);
-        arrows[triggerIdx] = backupArrow.copyWith(toggleGroup: ToggleGroup.blue);
-
-        final check = BoardEngine(
-          rows: rows,
-          cols: cols,
-          initialArrows: arrows,
-          initialDeflectors: deflectors,
-          initialToggleGates: toggleGates,
-          initialGateState: initialGateState,
-        );
-        if (check.isSolvable()) {
-          assignedIndices.add(triggerIdx);
-          // Optional amber counter-gate if requested & solvable.
-          if (toggleGateCount >= 2 && emptyCells.length >= 2) {
-            final amberCell = emptyCells[1];
-            final amberGate = ToggleGateEntity(
-              id: 'g${levelNumber}_1',
-              row: amberCell.row,
-              col: amberCell.col,
-              group: ToggleGroup.amber,
-            );
-            toggleGates.add(amberGate);
-            final check2 = BoardEngine(
-              rows: rows,
-              cols: cols,
-              initialArrows: arrows,
-              initialDeflectors: deflectors,
-              initialToggleGates: toggleGates,
-              initialGateState: initialGateState,
-            );
-            if (!check2.isSolvable()) {
-              toggleGates.removeLast();
-            }
-          }
-        } else {
-          toggleGates.clear();
-          arrows[triggerIdx] = backupArrow;
-        }
-      }
-    }
-
     return LevelData(
       levelNumber: levelNumber,
       rows: rows,
       cols: cols,
       arrows: arrows,
       deflectors: deflectors,
-      toggleGates: toggleGates,
-      initialGateState: initialGateState,
       isBossLevel: isBossLevelNumber(levelNumber),
       isHandcrafted: false,
     );

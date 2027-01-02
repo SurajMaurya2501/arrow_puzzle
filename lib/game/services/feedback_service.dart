@@ -304,16 +304,6 @@ class FeedbackService {
     }
   }
 
-  /// Crisp toggle snap sound + light haptic when linked toggle gates flip.
-  Future<void> playToggleGateFlip() async {
-    if (soundEnabled) {
-      unawaited(_tryPlay(_hintAsset, volume: 0.42));
-    }
-    if (hapticsEnabled) {
-      unawaited(_safeHaptic(HapticFeedback.selectionClick));
-    }
-  }
-
   /// Low, muted soft thud + heavy impact when a tapped arrow is blocked,
   /// resetting the Flow Combo index back to 0.
   Future<void> playBlocked() async {

@@ -13,7 +13,6 @@ import '../theme/palette.dart';
 import 'components/arrow_component.dart';
 import 'components/deflector_component.dart';
 import 'components/particle_burst.dart';
-import 'components/toggle_gate_component.dart';
 import 'logic/arrow_model.dart';
 import 'logic/board_engine.dart';
 import 'logic/daily_puzzle_service.dart';
@@ -60,7 +59,6 @@ class HudSnapshot {
   final bool hasPivots;
   final bool hasDeflectors;
   final bool hasFragileMirrors;
-  final bool hasToggleGates;
   final bool hasTwins;
   final bool isBossLevel;
   final int currentMoves;
@@ -136,7 +134,6 @@ class HudSnapshot {
     required this.hasPivots,
     this.hasDeflectors = false,
     this.hasFragileMirrors = false,
-    this.hasToggleGates = false,
     this.hasTwins = false,
     this.isBossLevel = false,
     this.currentMoves = 0,
@@ -437,7 +434,6 @@ class ArrowFlowGame extends FlameGame {
   LevelData? _currentLevel;
   final Map<String, ArrowComponent> _arrowComponents = {};
   final Map<String, DeflectorComponent> _deflectorComponents = {};
-  final Map<String, ToggleGateComponent> _toggleGateComponents = {};
   late final _BoardSurfaceComponent _boardSurface;
 
   ArrowPalette _palette = ArrowPalette.obsidianFlow;
@@ -765,7 +761,6 @@ class ArrowFlowGame extends FlameGame {
     await storage.markMechanicSeen('deflector');
     await storage.markMechanicSeen('twin');
     await storage.markMechanicSeen('fragile_mirror');
-    await storage.markMechanicSeen('toggle_gates');
   }
 
   void dismissMechanicTip(String mechanicKey) {
@@ -865,8 +860,6 @@ class ArrowFlowGame extends FlameGame {
       _pendingMechanicQueue.add('twin');
     } else if (level.hasFragileMirrors && !seen.contains('fragile_mirror')) {
       _pendingMechanicQueue.add('fragile_mirror');
-    } else if (level.hasToggleGates && !seen.contains('toggle_gates')) {
-      _pendingMechanicQueue.add('toggle_gates');
     }
 
     if (_pendingMechanicQueue.isNotEmpty) {
@@ -1006,11 +999,6 @@ class ArrowFlowGame extends FlameGame {
         );
         _deflectorComponents[defl.id] = deflComp;
         add(deflComp);
-      }
-
-      // Restore toggle gate visual states.
-      if (record.gateStateBefore != null) {
-        _syncToggleGateComponents();
       }
 
       for (final restored in record.removedArrows) {
@@ -1234,9 +1222,6 @@ class ArrowFlowGame extends FlameGame {
     for (final defl in _deflectorComponents.values) {
       defl.updatePalette(_palette);
     }
-    for (final gate in _toggleGateComponents.values) {
-      gate.updatePalette(_palette);
-    }
     _publishSnapshot();
   }
 
@@ -1362,10 +1347,6 @@ class ArrowFlowGame extends FlameGame {
       defl.removeFromParent();
     }
     _deflectorComponents.clear();
-    for (final gate in _toggleGateComponents.values) {
-      gate.removeFromParent();
-    }
-    _toggleGateComponents.clear();
     children.whereType<ParticleBurstComponent>().forEach((p) => p.removeFromParent());
 
     _currentLevel = level;
@@ -1397,19 +1378,6 @@ class ArrowFlowGame extends FlameGame {
     _isPlaying = markPlaying;
 
     _recomputeLayout();
-
-    // Mount toggle gates underneath deflectors & arrows.
-    for (final gate in _currentLevel!.toggleGates) {
-      final comp = ToggleGateComponent(
-        entity: gate,
-        palette: _palette,
-        homePosition: cellCenter(gate.row, gate.col),
-        cellSize: _cellSize,
-        isOpen: _engine!.isGateOpen(gate),
-      );
-      _toggleGateComponents[gate.id] = comp;
-      add(comp);
-    }
 
     // Mount deflector mirrors first (underneath arrows).
     for (final defl in _currentLevel!.deflectors) {
@@ -1641,11 +1609,6 @@ class ArrowFlowGame extends FlameGame {
           }
         }
 
-        if (result.flippedGates) {
-          _syncToggleGateComponents();
-          unawaited(feedback.playToggleGateFlip());
-        }
-
         if (result.unlockedIds.isNotEmpty) {
           unawaited(feedback.playUnlock(delayed: true));
           for (final lockedId in result.unlockedIds) {
@@ -1725,10 +1688,6 @@ class ArrowFlowGame extends FlameGame {
             _twinPulseAlpha = 1.0;
           }
           _showBanner(result.looped ? 'Twin path loops back!' : 'Twin path is blocked');
-        } else if (result.blockedByGate != null) {
-          final gateName =
-              result.blockedByGate == ToggleGroup.blue ? 'Blue' : 'Amber';
-          _showBanner('$gateName gate is closed!');
         } else if (result.looped) {
           _showBanner('Mirror loop! Path never exits');
         }
@@ -1955,20 +1914,6 @@ class ArrowFlowGame extends FlameGame {
         newCellSize: _cellSize,
       );
     }
-    for (final gate in _toggleGateComponents.values) {
-      gate.updateLayout(
-        newHomePosition: cellCenter(gate.entity.row, gate.entity.col),
-        newCellSize: _cellSize,
-      );
-    }
-  }
-
-  void _syncToggleGateComponents() {
-    final engine = _engine;
-    if (engine == null) return;
-    for (final gateComp in _toggleGateComponents.values) {
-      gateComp.setOpen(engine.isGateOpen(gateComp.entity));
-    }
   }
 
   Vector2 cellCenter(int row, int col) {
@@ -2008,8 +1953,6 @@ class ArrowFlowGame extends FlameGame {
       totalArrows: math.max(_totalArrows, engine.remainingCount),
       arrows: engine.activeArrows.toList(growable: false),
       deflectors: engine.deflectors.toList(growable: false),
-      toggleGates: engine.toggleGates.toList(growable: false),
-      gateState: engine.gateState,
       heartsLeft: _lives,
       mistakesMade: _mistakesMade,
       hintsUsed: _hintsUsed,
@@ -2040,10 +1983,6 @@ class ArrowFlowGame extends FlameGame {
       defl.removeFromParent();
     }
     _deflectorComponents.clear();
-    for (final gate in _toggleGateComponents.values) {
-      gate.removeFromParent();
-    }
-    _toggleGateComponents.clear();
     children.whereType<ParticleBurstComponent>().forEach((p) => p.removeFromParent());
 
     try {
@@ -2052,8 +1991,6 @@ class ArrowFlowGame extends FlameGame {
         cols: saved.cols,
         initialArrows: saved.arrows,
         initialDeflectors: saved.deflectors,
-        initialToggleGates: saved.toggleGates,
-        initialGateState: saved.gateState,
         initialHistory: saved.undoHistory,
       );
     } catch (_) {
@@ -2069,8 +2006,6 @@ class ArrowFlowGame extends FlameGame {
       cols: saved.cols,
       arrows: saved.arrows,
       deflectors: saved.deflectors,
-      toggleGates: saved.toggleGates,
-      initialGateState: saved.gateState,
       parMoves: saved.parMoves,
       isBossLevel: saved.isBossLevel,
       title: saved.levelTitle,
@@ -2108,18 +2043,6 @@ class ArrowFlowGame extends FlameGame {
     _isPlaying = true;
 
     _recomputeLayout();
-
-    for (final gate in saved.toggleGates) {
-      final comp = ToggleGateComponent(
-        entity: gate,
-        palette: _palette,
-        homePosition: cellCenter(gate.row, gate.col),
-        cellSize: _cellSize,
-        isOpen: _engine!.isGateOpen(gate),
-      );
-      _toggleGateComponents[gate.id] = comp;
-      add(comp);
-    }
 
     for (final defl in saved.deflectors) {
       final comp = DeflectorComponent(
@@ -2260,7 +2183,6 @@ class ArrowFlowGame extends FlameGame {
       hasPivots: level?.hasPivots ?? false,
       hasDeflectors: level?.hasDeflectors ?? false,
       hasFragileMirrors: level?.hasFragileMirrors ?? false,
-      hasToggleGates: level?.hasToggleGates ?? false,
       hasTwins: level?.hasTwins ?? false,
       isBossLevel: _isBossLevel,
       currentMoves: _currentMoves,
