@@ -5,6 +5,7 @@ import '../../game/arrow_flow_game.dart';
 import '../../game/logic/seasonal_event.dart';
 import '../../theme/palette.dart';
 import '../overlays/how_to_play_overlay.dart';
+import 'auth_gate_sheet.dart';
 import 'sound_picker_sheet.dart';
 import 'theme_picker_sheet.dart';
 
@@ -120,6 +121,100 @@ class _SettingsSheet extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
+                        // ACCOUNT & CLOUD SAVE
+                        _SectionLabel(palette: palette, text: 'CLOUD SAVE'),
+                        const SizedBox(height: 8),
+                        _SettingsCard(
+                          palette: palette,
+                          children: [
+                            if (!hud.isCloudSignedIn)
+                              _SettingsNavRow(
+                                palette: palette,
+                                icon: Icons.cloud_upload_outlined,
+                                title: 'Sign in to Save',
+                                valueLabel: 'Guest',
+                                valueAccent: true,
+                                onTap: () {
+                                  HapticFeedback.selectionClick();
+                                  showAuthGateSheet(
+                                    context: context,
+                                    game: game,
+                                  );
+                                },
+                              )
+                            else ...[
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 11,
+                                ),
+                                child: Row(
+                                  children: [
+                                    _SettingsIconBadge(
+                                      palette: palette,
+                                      icon: Icons.cloud_done_rounded,
+                                      active: true,
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(
+                                            hud.cloudDisplayName ??
+                                                'Google Account',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              color: palette.ink,
+                                              fontSize: 14.5,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 1),
+                                          Text(
+                                            'Cloud Save active',
+                                            style: TextStyle(
+                                              color: palette.accent,
+                                              fontSize: 11.8,
+                                              fontWeight: FontWeight.w500,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              _RowDivider(palette: palette),
+                              _SettingsNavRow(
+                                palette: palette,
+                                icon: Icons.logout_rounded,
+                                title: 'Sign Out',
+                                onTap: () async {
+                                  HapticFeedback.selectionClick();
+                                  await game.signOutFromCloud();
+                                },
+                              ),
+                              _RowDivider(palette: palette),
+                              _SettingsNavRow(
+                                palette: palette,
+                                icon: Icons.delete_outline_rounded,
+                                title: 'Delete Account & Data',
+                                onTap: () => _confirmDeleteAccount(
+                                  context: context,
+                                  game: game,
+                                  palette: palette,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+
+                        const SizedBox(height: 16),
+
                         // AUDIO & FEEL
                         _SectionLabel(palette: palette, text: 'AUDIO & FEEL'),
                         const SizedBox(height: 8),
@@ -258,6 +353,71 @@ class _SettingsSheet extends StatelessWidget {
         );
       },
     );
+  }
+}
+
+Future<void> _confirmDeleteAccount({
+  required BuildContext context,
+  required ArrowFlowGame game,
+  required ArrowPalette palette,
+}) async {
+  HapticFeedback.selectionClick();
+  final confirmed = await showDialog<bool>(
+    context: context,
+    barrierColor: Colors.black.withValues(alpha: 0.56),
+    builder: (ctx) => AlertDialog(
+      backgroundColor: palette.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(22),
+        side: BorderSide(color: palette.boardBorder),
+      ),
+      title: Text(
+        'Delete Account & Data?',
+        style: TextStyle(
+          color: palette.ink,
+          fontSize: 17.5,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      content: Text(
+        'This permanently deletes your cloud save and leaderboard entry from Firebase. Your local device progress will remain unless you clear app data.',
+        style: TextStyle(
+          color: palette.inkMuted,
+          fontSize: 13.5,
+          height: 1.38,
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: Text('Cancel', style: TextStyle(color: palette.inkMuted)),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(ctx).pop(true),
+          style: FilledButton.styleFrom(
+            backgroundColor: palette.error,
+            foregroundColor: Colors.white,
+          ),
+          child: const Text('Delete'),
+        ),
+      ],
+    ),
+  );
+
+  if (confirmed == true) {
+    final ok = await game.deleteCloudAccountAndData();
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            ok
+                ? 'Account and cloud data deleted.'
+                : (game.cloudSync.state.lastError ??
+                    'Could not delete account right now.'),
+          ),
+        ),
+      );
+    }
   }
 }
 

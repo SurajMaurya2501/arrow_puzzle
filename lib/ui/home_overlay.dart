@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -12,9 +13,11 @@ import 'home_background_painter.dart';
 import 'overlays/arrow_shop_overlay.dart';
 import 'overlays/daily_calendar_overlay.dart';
 import 'overlays/how_to_play_overlay.dart';
+import 'overlays/leaderboard_overlay.dart';
 import 'overlays/milestones_overlay.dart';
 import 'overlays/stats_overlay.dart';
 import 'widgets/animated_theme_background.dart';
+import 'widgets/auth_gate_sheet.dart';
 import 'widgets/settings_sheet.dart';
 
 /// Live animated home overlay powered by [HomeBackgroundPainter] inside a
@@ -42,6 +45,7 @@ class _HomeOverlayState extends State<HomeOverlay>
   bool _isExiting = false;
   bool _isGuideOpen = false;
   bool _ctaPressed = false;
+  Timer? _authGateTimer;
   Duration _lastTick = Duration.zero;
   double _elapsedSeconds = 0.0;
 
@@ -85,11 +89,25 @@ class _HomeOverlayState extends State<HomeOverlay>
         if (!mounted) return;
         widget.game.requestNotificationPermissionOnFirstHomeEntry();
       });
+      _authGateTimer = Timer(const Duration(milliseconds: 650), () {
+        if (!mounted || _isExiting) return;
+        final storage = widget.game.storage;
+        if (storage.isInitialized &&
+            !storage.hasChosenGuestMode &&
+            !widget.game.cloudSync.isSignedIn) {
+          showAuthGateSheet(
+            context: context,
+            game: widget.game,
+            isFirstLaunchPrompt: true,
+          );
+        }
+      });
     });
   }
 
   @override
   void dispose() {
+    _authGateTimer?.cancel();
     _ticker.dispose();
     _timeNotifier.dispose();
     _boostNotifier.dispose();
@@ -203,6 +221,24 @@ class _HomeOverlayState extends State<HomeOverlay>
     );
   }
 
+  void _openLeaderboard() {
+    if (_isExiting || _isGuideOpen) return;
+    HapticFeedback.selectionClick();
+    showLeaderboardOverlay(
+      context: context,
+      game: widget.game,
+    );
+  }
+
+  void _openAuthGate() {
+    if (_isExiting || _isGuideOpen) return;
+    HapticFeedback.selectionClick();
+    showAuthGateSheet(
+      context: context,
+      game: widget.game,
+    );
+  }
+
   void _openLevelSelect(HudSnapshot hud) {
     HapticFeedback.selectionClick();
     showModalBottomSheet<void>(
@@ -284,47 +320,62 @@ class _HomeOverlayState extends State<HomeOverlay>
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                _CoinPill(
-                                  palette: palette,
-                                  coins: hud.totalCoins,
-                                  onTap: _openShop,
+                            Flexible(
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerLeft,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    _CoinPill(
+                                      palette: palette,
+                                      coins: hud.totalCoins,
+                                      onTap: _openShop,
+                                    ),
+                                    if (bestValue > 0) ...[
+                                      const SizedBox(width: 6),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 9,
+                                          vertical: 6,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: palette.surface.withValues(alpha: 0.72),
+                                          borderRadius: BorderRadius.circular(18),
+                                          border: Border.all(
+                                            color: palette.boardBorder.withValues(alpha: 0.8),
+                                          ),
+                                        ),
+                                        child: Text(
+                                          'BEST  $bestValue',
+                                          style: TextStyle(
+                                            color: palette.inkMuted,
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w600,
+                                            letterSpacing: 0.6,
+                                            fontFeatures: const [
+                                              FontFeature.tabularFigures(),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
                                 ),
-                                if (bestValue > 0) ...[
-                                  const SizedBox(width: 8),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 6,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: palette.surface.withValues(alpha: 0.72),
-                                      borderRadius: BorderRadius.circular(18),
-                                      border: Border.all(
-                                        color: palette.boardBorder.withValues(alpha: 0.8),
-                                      ),
-                                    ),
-                                    child: Text(
-                                      'BEST  $bestValue',
-                                      style: TextStyle(
-                                        color: palette.inkMuted,
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w600,
-                                        letterSpacing: 0.6,
-                                        fontFeatures: const [
-                                          FontFeature.tabularFigures(),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ],
+                              ),
                             ),
+                            const SizedBox(width: 8),
                             Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
+                                _UtilityIconButton(
+                                  palette: palette,
+                                  icon: Icons.leaderboard_rounded,
+                                  tooltip: 'Leaderboard',
+                                  active: true,
+                                  onTap: _openLeaderboard,
+                                ),
+                                const SizedBox(width: 6),
                                 Stack(
                                   clipBehavior: Clip.none,
                                   children: [
@@ -354,7 +405,7 @@ class _HomeOverlayState extends State<HomeOverlay>
                                       ),
                                   ],
                                 ),
-                                const SizedBox(width: 8),
+                                const SizedBox(width: 6),
                                 _UtilityIconButton(
                                   palette: palette,
                                   icon: Icons.help_outline_rounded,
@@ -362,7 +413,7 @@ class _HomeOverlayState extends State<HomeOverlay>
                                   active: true,
                                   onTap: _openGuide,
                                 ),
-                                const SizedBox(width: 8),
+                                const SizedBox(width: 6),
                                 _UtilityIconButton(
                                   palette: palette,
                                   icon: Icons.settings_rounded,
@@ -418,6 +469,13 @@ class _HomeOverlayState extends State<HomeOverlay>
                                 letterSpacing: 0.2,
                               ),
                             ),
+                            if (!hud.isCloudSignedIn) ...[
+                              const SizedBox(height: 14),
+                              _SignInToSaveBadge(
+                                palette: palette,
+                                onTap: _openAuthGate,
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -1334,6 +1392,58 @@ class _LevelSelectSheet extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SignInToSaveBadge extends StatelessWidget {
+  final ArrowPalette palette;
+  final VoidCallback onTap;
+
+  const _SignInToSaveBadge({
+    required this.palette,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(18),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(
+            color: palette.surface.withValues(alpha: 0.78),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: palette.accent.withValues(alpha: 0.45),
+              width: 1.1,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.cloud_upload_outlined,
+                size: 14,
+                color: palette.accent,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                'Sign in to Save',
+                style: TextStyle(
+                  color: palette.ink,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0.1,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

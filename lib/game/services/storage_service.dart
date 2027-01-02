@@ -203,6 +203,7 @@ class StorageService {
   static const _kEquippedArrowSkinId = 'af_equipped_arrow_skin_id';
   static const _kRemainingDailyHints = 'remainingDailyHints';
   static const _kLastHintResetDate = 'lastHintResetDate';
+  static const _kHasChosenGuestMode = 'hasChosenGuestMode';
 
   /// Maximum free hints granted each calendar day (local device time).
   static const int maxDailyHints = 3;
@@ -211,6 +212,16 @@ class StorageService {
 
   Future<void> initialize() async {
     _prefs = await SharedPreferences.getInstance();
+  }
+
+  /// Whether [initialize] has completed and preferences are ready to read.
+  bool get isInitialized => _prefs != null;
+
+  /// Whether the player explicitly chose to continue as a Guest without login.
+  bool get hasChosenGuestMode => _prefs?.getBool(_kHasChosenGuestMode) ?? false;
+
+  Future<void> setHasChosenGuestMode(bool value) async {
+    await _prefs?.setBool(_kHasChosenGuestMode, value);
   }
 
   int get currentLevel => _prefs?.getInt(_kCurrentLevel) ?? 1;
@@ -861,5 +872,80 @@ class StorageService {
     await _prefs?.setInt(_kRemainingDailyHints, next);
     await _prefs?.setString(_kLastHintResetDate, todayKey);
     return next;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Cloud Sync Merge Helpers
+  // ---------------------------------------------------------------------------
+
+  /// Applies a merged cloud-save snapshot to local `shared_preferences`.
+  ///
+  /// Uses monotonic max semantics for numeric progression fields and union
+  /// semantics for unlocked arrow skins so local progress is never lost.
+  Future<void> applyMergedCloudState({
+    required int highestLevel,
+    required int bestScore,
+    required int totalCoins,
+    required int dailyStreakCount,
+    String? lastDailyCompletedDate,
+    required List<String> unlockedArrowSkins,
+    String? equippedArrowSkinId,
+  }) async {
+    final safeLevel = highestLevel < 1 ? 1 : highestLevel;
+    final safeScore = bestScore < 0 ? 0 : bestScore;
+    final safeCoins = totalCoins < 0 ? 0 : totalCoins;
+    final safeStreak = dailyStreakCount < 0 ? 0 : dailyStreakCount;
+
+    if (safeLevel > currentLevel) {
+      await _prefs?.setInt(_kCurrentLevel, safeLevel);
+    }
+    if (safeLevel > maxUnlockedLevel) {
+      await _prefs?.setInt(_kMaxUnlockedLevel, safeLevel);
+    }
+    if (safeScore > highScore) {
+      await _prefs?.setInt(_kHighScore, safeScore);
+    }
+    if (safeCoins > this.totalCoins) {
+      await _prefs?.setInt(_kTotalCoins, safeCoins);
+    }
+    if (safeStreak > storedDailyStreakCount) {
+      await _prefs?.setInt(_kDailyStreakCount, safeStreak);
+    }
+    final storedLongest = _prefs?.getInt(_kLongestDailyStreak) ?? 0;
+    if (safeStreak > storedLongest) {
+      await _prefs?.setInt(_kLongestDailyStreak, safeStreak);
+    }
+
+    if (lastDailyCompletedDate != null &&
+        DailyPuzzleService.parseDateKey(lastDailyCompletedDate) != null) {
+      final localLast = this.lastDailyCompletedDate;
+      if (localLast == null ||
+          lastDailyCompletedDate.compareTo(localLast) > 0) {
+        await _prefs?.setString(
+          _kLastDailyCompletedDate,
+          lastDailyCompletedDate,
+        );
+      }
+    }
+
+    final validIds = ArrowSkin.all.map((s) => s.id).toSet();
+    final mergedSkins = <String>{
+      ArrowSkin.classicSlate.id,
+      ...this.unlockedArrowSkins,
+    };
+    for (final id in unlockedArrowSkins) {
+      if (validIds.contains(id)) {
+        mergedSkins.add(id);
+      }
+    }
+    await _prefs?.setStringList(_kUnlockedArrowSkins, mergedSkins.toList());
+
+    if (equippedArrowSkinId != null &&
+        mergedSkins.contains(ArrowSkin.byId(equippedArrowSkinId).id)) {
+      await _prefs?.setString(
+        _kEquippedArrowSkinId,
+        ArrowSkin.byId(equippedArrowSkinId).id,
+      );
+    }
   }
 }

@@ -1,0 +1,174 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following data structures:
+//
+// Collection: users
+// Document ID: {uid} (Firebase Auth UID)
+// Purpose: Public leaderboard profile & cloud save snapshot.
+//   Contains NO PII (no email, phone, address, or private tokens).
+// Fields:
+//   - displayName: string | null (optional/nullable, 1-80 chars if string)
+//   - photoUrl: string | null (optional/nullable, http/https URL, max 2048 chars)
+//   - highestLevel: int (required, >= 1)
+//   - bestScore: int (required, >= 0)
+//   - totalCoins: int (required, >= 0)
+//   - dailyStreakCount: int (required, >= 0)
+//   - lastDailyCompletedDate: string | null (optional/nullable, YYYY-MM-DD format)
+//   - unlockedArrowSkins: list<string> (required, max 50 items)
+//   - equippedArrowSkinId: string (required, 1-64 chars)
+//   - updatedAt: timestamp (required, must equal request.time / serverTimestamp)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user owns the document by path UID
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Validate that the document contains only the allowed fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate that all required fields exist
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate non-negative integer
+    function isNonNegativeInt(value) {
+      return value is int && value >= 0;
+    }
+
+    // Validate URL format (must start with https:// or http://) and bound length
+    function isValidUrl(url) {
+      return url is string &&
+        url.size() >= 1 &&
+        url.size() <= 2048 &&
+        (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    // Validate date-only string format (YYYY-MM-DD).
+    // Note: regex validates format ONLY, not logical calendar validity (e.g. month 13).
+    function isValidDateOnly(dateStr) {
+      return dateStr is string &&
+        dateStr.size() == 10 &&
+        dateStr.matches("^\\d{4}-\\d{2}-\\d{2}$");
+    }
+
+    // Optional/nullable displayName: absent, null, or string (1-80 chars)
+    function isValidDisplayName(data) {
+      return !('displayName' in data) ||
+        data.displayName == null ||
+        (data.displayName is string &&
+          data.displayName.size() >= 1 &&
+          data.displayName.size() <= 80);
+    }
+
+    // Optional/nullable photoUrl: absent, null, or valid http/https URL
+    function isValidPhotoUrl(data) {
+      return !('photoUrl' in data) ||
+        data.photoUrl == null ||
+        isValidUrl(data.photoUrl);
+    }
+
+    // Optional/nullable lastDailyCompletedDate: absent, null, or YYYY-MM-DD
+    function isValidLastDailyDate(data) {
+      return !('lastDailyCompletedDate' in data) ||
+        data.lastDailyCompletedDate == null ||
+        isValidDateOnly(data.lastDailyCompletedDate);
+    }
+
+    // Validate unlockedArrowSkins list (bounded size; checks first item if non-empty)
+    function isValidSkinList(skins) {
+      return skins is list &&
+        skins.size() <= 50 &&
+        (skins.size() == 0 ||
+          (skins[0] is string &&
+            skins[0].size() >= 1 &&
+            skins[0].size() <= 64));
+    }
+
+    // ===============================================================
+    // Domain Validators (called in BOTH create and update)
+    // ===============================================================
+
+    function isValidUser(data) {
+      let allowedFields = [
+        'displayName',
+        'photoUrl',
+        'highestLevel',
+        'bestScore',
+        'totalCoins',
+        'dailyStreakCount',
+        'lastDailyCompletedDate',
+        'unlockedArrowSkins',
+        'equippedArrowSkinId',
+        'updatedAt'
+      ];
+      let requiredFields = [
+        'highestLevel',
+        'bestScore',
+        'totalCoins',
+        'dailyStreakCount',
+        'unlockedArrowSkins',
+        'equippedArrowSkinId',
+        'updatedAt'
+      ];
+
+      return hasOnlyAllowedFields(allowedFields) &&
+        hasRequiredFields(requiredFields) &&
+        isValidDisplayName(data) &&
+        isValidPhotoUrl(data) &&
+        data.highestLevel is int && data.highestLevel >= 1 &&
+        isNonNegativeInt(data.bestScore) &&
+        isNonNegativeInt(data.totalCoins) &&
+        isNonNegativeInt(data.dailyStreakCount) &&
+        isValidLastDailyDate(data) &&
+        isValidSkinList(data.unlockedArrowSkins) &&
+        data.equippedArrowSkinId is string &&
+        data.equippedArrowSkinId.size() >= 1 &&
+        data.equippedArrowSkinId.size() <= 64 &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /users/{uid} {
+      // Publicly readable for the Global Leaderboard (top 50 by highestLevel or bestScore).
+      // Strict schema above prevents PII (email, phone, etc.) from being stored here.
+      allow get: if true;
+      allow list: if request.query.limit == null || request.query.limit <= 100;
+
+      // Only the authenticated owner can create, update, or delete their own document.
+      // Validator runs on BOTH create and update to prevent update bypasses.
+      allow create: if isOwner(uid) && isValidUser(request.resource.data);
+      allow update: if isOwner(uid) && isValidUser(request.resource.data);
+      allow delete: if isOwner(uid);
+    }
+
+    // Default deny all other paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

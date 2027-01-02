@@ -21,6 +21,7 @@ import 'logic/board_engine.dart';
 import 'logic/daily_puzzle_service.dart';
 import 'logic/level_generator.dart';
 import 'logic/star_rating.dart';
+import 'services/cloud_sync_service.dart';
 import 'services/economy_service.dart';
 import 'services/feedback_service.dart';
 import 'services/milestone_service.dart';
@@ -105,6 +106,10 @@ class HudSnapshot {
   final String equippedArrowSkinId;
   final List<Milestone> milestones;
   final bool hasUnclaimedMilestones;
+  final bool isCloudSignedIn;
+  final bool hasChosenGuestMode;
+  final String? cloudDisplayName;
+  final String? cloudPhotoUrl;
 
   const HudSnapshot({
     required this.levelNumber,
@@ -181,6 +186,10 @@ class HudSnapshot {
     this.equippedArrowSkinId = 'classic_slate',
     this.milestones = const [],
     this.hasUnclaimedMilestones = false,
+    this.isCloudSignedIn = false,
+    this.hasChosenGuestMode = false,
+    this.cloudDisplayName,
+    this.cloudPhotoUrl,
   });
 
   int get arrowsCleared => math.max(0, totalArrows - remainingArrows);
@@ -446,6 +455,7 @@ class ArrowFlowGame extends FlameGame {
   final FeedbackService feedback;
   final NotificationService notifications;
   final StorageService storage;
+  final CloudSyncService cloudSync;
 
   BoardEngine? _engine;
   LevelData? _currentLevel;
@@ -569,11 +579,13 @@ class ArrowFlowGame extends FlameGame {
     FeedbackService? feedback,
     NotificationService? notifications,
     StorageService? storage,
+    CloudSyncService? cloudSync,
   }) : levelGenerator = levelGenerator ?? const LevelGenerator(),
        dailyPuzzleService = dailyPuzzleService ?? const DailyPuzzleService(),
        feedback = feedback ?? FeedbackService(),
        notifications = notifications ?? NotificationService.instance,
-       storage = storage ?? StorageService() {
+       storage = storage ?? StorageService(),
+       cloudSync = cloudSync ?? CloudSyncService.instance {
     themeIdNotifier = ValueNotifier<String>(_palette.id);
     soundStyleNotifier = ValueNotifier<ArrowSoundStyle>(this.feedback.soundStyle);
     hudNotifier = ValueNotifier<HudSnapshot>(_buildSnapshot());
@@ -630,6 +642,16 @@ class ArrowFlowGame extends FlameGame {
       }),
     );
 
+    // Initialize optional Firebase Cloud Save silently in the background.
+    // Gameplay remains 100% offline-first even if Firebase is unconfigured.
+    cloudSync.stateNotifier.addListener(_onCloudAuthStateChanged);
+    unawaited(
+      cloudSync.initialize(storage: storage).then((ready) {
+        if (!ready || !isMounted) return;
+        _refreshAfterCloudMerge();
+      }),
+    );
+
     _boardSurface = _BoardSurfaceComponent(this);
     add(_boardSurface);
 
@@ -643,6 +665,7 @@ class ArrowFlowGame extends FlameGame {
 
   @override
   void onRemove() {
+    cloudSync.stateNotifier.removeListener(_onCloudAuthStateChanged);
     unawaited(feedback.dispose());
     super.onRemove();
   }
@@ -1422,8 +1445,59 @@ class ArrowFlowGame extends FlameGame {
 
     unawaited(feedback.playSkinUnlock());
     _checkMilestonesForUnlock();
+    unawaited(cloudSync.syncProgressIfSignedIn(storage));
     _publishSnapshot();
     return true;
+  }
+
+  /// Signs in with Google, merges local & cloud progress, and updates UI caches.
+  Future<SignInOutcome> signInWithGoogle() async {
+    final outcome = await cloudSync.signInWithGoogle(storage);
+    if (outcome == SignInOutcome.success) {
+      _refreshAfterCloudMerge();
+    } else {
+      _publishSnapshot();
+    }
+    return outcome;
+  }
+
+  /// Marks Guest Mode so the first-launch welcome sheet is not shown again.
+  Future<void> chooseGuestMode() async {
+    await storage.setHasChosenGuestMode(true);
+    _publishSnapshot();
+  }
+
+  /// Signs out from Google & Firebase while keeping all local progress intact.
+  Future<void> signOutFromCloud() async {
+    await cloudSync.signOut();
+    _publishSnapshot();
+  }
+
+  /// Permanently deletes the Firestore user document and Firebase Auth account.
+  Future<bool> deleteCloudAccountAndData() async {
+    final deleted = await cloudSync.deleteAccountAndData();
+    _publishSnapshot();
+    return deleted;
+  }
+
+  void _onCloudAuthStateChanged() {
+    if (!isMounted) return;
+    _publishSnapshot();
+  }
+
+  void _refreshAfterCloudMerge() {
+    if (!storage.isInitialized) return;
+    if (_levelNumber < storage.currentLevel) {
+      _levelNumber = storage.currentLevel;
+    }
+    _syncEconomyAndSkinsFromStorage();
+    _syncDailyAndPersonalStatsFromStorage();
+    _syncStarStatsFromStorage();
+    _syncMilestonesFromStorage();
+    for (final comp in _arrowComponents.values) {
+      comp.updateSkin(_equippedArrowSkin);
+    }
+    _publishSnapshot();
   }
 
   /// Claims an unlocked offline milestone badge once and awards its coins.
@@ -1987,6 +2061,9 @@ class ArrowFlowGame extends FlameGame {
     }
 
     unawaited(storage.setHighScore(_score));
+    // Throttled cloud push on meaningful events: level win, daily completion,
+    // or new best score.
+    unawaited(cloudSync.syncProgressIfSignedIn(storage));
     if (_mistakesMade == 0) {
       unawaited(storage.incrementFlawlessLevelsCleared().then((_) {
         _checkMilestonesForUnlock();
@@ -2040,7 +2117,11 @@ class ArrowFlowGame extends FlameGame {
     if (_mode == GameMode.blitz) {
       unawaited(storage.setBestBlitzScore(_score));
     }
+    final isNewBest = _score > storage.highScore;
     unawaited(storage.setHighScore(_score));
+    if (isNewBest) {
+      unawaited(cloudSync.syncProgressIfSignedIn(storage));
+    }
     unawaited(feedback.playGameOver());
     _publishSnapshot();
 
@@ -2424,6 +2505,10 @@ class ArrowFlowGame extends FlameGame {
       equippedArrowSkinId: _equippedArrowSkin.id,
       milestones: _cachedMilestones,
       hasUnclaimedMilestones: MilestoneService.hasUnclaimed(_cachedMilestones),
+      isCloudSignedIn: cloudSync.isSignedIn,
+      hasChosenGuestMode: storage.hasChosenGuestMode,
+      cloudDisplayName: cloudSync.state.displayName,
+      cloudPhotoUrl: cloudSync.state.photoUrl,
     );
   }
 }
