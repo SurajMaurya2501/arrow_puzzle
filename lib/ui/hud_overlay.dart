@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -6,6 +8,7 @@ import '../game/logic/arrow_model.dart';
 import '../theme/palette.dart';
 import 'overlays/how_to_play_overlay.dart';
 import 'widgets/game_confirm_dialog.dart';
+import 'widgets/heart_loss_feedback.dart';
 import 'widgets/theme_picker_sheet.dart';
 
 /// Thin reactive HUD overlay rendered above the live Flame Canvas.
@@ -74,7 +77,7 @@ class _HudOverlayState extends State<HudOverlay> {
   }
 
   Future<void> _confirmReturnHome(HudSnapshot hud) async {
-    if (_isModalShowing || !mounted) return;
+    if (_isModalShowing || widget.game.isUiTransitioning || !mounted) return;
     HapticFeedback.selectionClick();
     _isModalShowing = true;
     widget.game.setGuidePaused(true);
@@ -100,7 +103,10 @@ class _HudOverlayState extends State<HudOverlay> {
       valueListenable: game.hudNotifier,
       builder: (context, hud, _) {
         final palette = hud.palette;
-        return SafeArea(
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            SafeArea(
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
               child: Column(
@@ -331,7 +337,14 @@ class _HudOverlayState extends State<HudOverlay> {
                 ],
               ),
             ),
-          );
+          ),
+            HeartLossFeedbackOverlay(
+              triggerListenable: game.heartLossTriggerNotifier,
+              palette: palette,
+              boardRect: game.boardRect,
+            ),
+          ],
+        );
       },
     );
   }
@@ -417,18 +430,126 @@ class _LivesIndicator extends StatelessWidget {
           final filled = idx < lives;
           return Padding(
             padding: EdgeInsets.only(left: idx == 0 ? 0 : 3),
-            child: AnimatedScale(
-              duration: const Duration(milliseconds: 180),
-              scale: filled ? 1.0 : 0.85,
-              child: Icon(
-                filled ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                size: 16,
-                color: filled ? palette.heart : palette.heartEmpty,
-              ),
+            child: _HeartSlot(
+              palette: palette,
+              filled: filled,
             ),
           );
         }),
       ),
+    );
+  }
+}
+
+/// Individual HUD heart slot that plays a crisp shake + scale pop
+/// (`1.0 → 1.25 → 0.85 → 1.0`) when transitioning from filled to empty.
+class _HeartSlot extends StatefulWidget {
+  final ArrowPalette palette;
+  final bool filled;
+
+  const _HeartSlot({
+    required this.palette,
+    required this.filled,
+  });
+
+  @override
+  State<_HeartSlot> createState() => _HeartSlotState();
+}
+
+class _HeartSlotState extends State<_HeartSlot>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late final Animation<double> _scale;
+  bool _showCrackFlash = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 380),
+    )..addStatusListener((status) {
+        if (status == AnimationStatus.completed && _showCrackFlash && mounted) {
+          setState(() => _showCrackFlash = false);
+        }
+      });
+
+    _scale = TweenSequence<double>([
+      TweenSequenceItem(
+        tween: Tween<double>(begin: 1.0, end: 1.25)
+            .chain(CurveTween(curve: Curves.easeOutCubic)),
+        weight: 28,
+      ),
+      TweenSequenceItem(
+        tween: Tween<double>(begin: 1.25, end: 0.85)
+            .chain(CurveTween(curve: Curves.easeInOutCubic)),
+        weight: 34,
+      ),
+      TweenSequenceItem(
+        tween: Tween<double>(begin: 0.85, end: 1.0)
+            .chain(CurveTween(curve: Curves.easeOutBack)),
+        weight: 38,
+      ),
+    ]).animate(_controller);
+  }
+
+  @override
+  void didUpdateWidget(covariant _HeartSlot oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.filled && !widget.filled) {
+      _showCrackFlash = true;
+      _controller.forward(from: 0.0);
+    } else if (!oldWidget.filled && widget.filled) {
+      _showCrackFlash = false;
+      _controller.reset();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = widget.palette;
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) {
+        final t = _controller.value;
+        // Quick damped horizontal shake during the heart-break pop.
+        final shakeX = _controller.isAnimating
+            ? math.sin(t * math.pi * 5.0) * 3.2 * (1.0 - t)
+            : 0.0;
+        final scale = _controller.isAnimating ? _scale.value : 1.0;
+        final inCrackPhase = _showCrackFlash && t < 0.45;
+
+        final IconData icon;
+        final Color color;
+        if (widget.filled) {
+          icon = Icons.favorite_rounded;
+          color = palette.heart;
+        } else if (inCrackPhase) {
+          icon = Icons.heart_broken_rounded;
+          color = palette.heart;
+        } else {
+          icon = Icons.favorite_border_rounded;
+          color = palette.heartEmpty;
+        }
+
+        return Transform.translate(
+          offset: Offset(shakeX, 0),
+          child: Transform.scale(
+            scale: scale,
+            child: Icon(
+              icon,
+              size: 16,
+              color: color,
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -666,7 +787,7 @@ class _BottomDock extends StatelessWidget {
             palette: palette,
             icon: Icons.undo_rounded,
             label: 'Undo',
-            enabled: hud.canUndo,
+            enabled: hud.canUndo && !game.isUiTransitioning,
             onTap: game.triggerUndo,
           ),
           const SizedBox(width: 6),
@@ -675,6 +796,7 @@ class _BottomDock extends StatelessWidget {
             icon: Icons.lightbulb_outline_rounded,
             label: 'Hint',
             accent: true,
+            enabled: !game.isUiTransitioning,
             onTap: game.triggerHint,
           ),
           const SizedBox(width: 6),
@@ -682,6 +804,7 @@ class _BottomDock extends StatelessWidget {
             palette: palette,
             icon: Icons.refresh_rounded,
             label: 'Reset',
+            enabled: !game.isUiTransitioning,
             onTap: game.restartLevel,
           ),
           const SizedBox(width: 6),

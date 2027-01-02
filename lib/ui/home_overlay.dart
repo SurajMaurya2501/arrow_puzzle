@@ -121,7 +121,7 @@ class _HomeOverlayState extends State<HomeOverlay>
     int? levelOverride,
     bool forceRestart = false,
   }) async {
-    if (_isExiting || _isGuideOpen) return;
+    if (_isExiting || _isGuideOpen || widget.game.isUiTransitioning) return;
 
     if (!widget.game.storage.hasSeenGuide) {
       _isGuideOpen = true;
@@ -158,13 +158,13 @@ class _HomeOverlayState extends State<HomeOverlay>
   }
 
   Future<void> _launchDailyPuzzle() async {
-    if (_isExiting || _isGuideOpen) return;
+    if (_isExiting || _isGuideOpen || widget.game.isUiTransitioning) return;
     _isExiting = true;
     await HapticFeedback.lightImpact();
 
     await _exitController.forward();
     if (!mounted) return;
-    widget.game.startDailyPuzzle();
+    await widget.game.startDailyPuzzle();
   }
 
   void _openDailyCalendar() {

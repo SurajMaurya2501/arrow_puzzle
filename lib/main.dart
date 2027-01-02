@@ -9,6 +9,7 @@ import 'ui/lose_overlay.dart';
 import 'ui/overlays/milestones_overlay.dart';
 import 'ui/widgets/animated_theme_background.dart';
 import 'ui/widgets/game_confirm_dialog.dart';
+import 'ui/widgets/game_transition_loader.dart';
 import 'ui/widgets/seasonal_flyby_layer.dart';
 import 'ui/win_overlay.dart';
 
@@ -61,7 +62,7 @@ class _ArrowFlowAppState extends State<ArrowFlowApp>
   }
 
   Future<void> _handleBackPressed(BuildContext context, HudSnapshot hud) async {
-    if (_isBackDialogOpen) return;
+    if (_isBackDialogOpen || _game.isUiTransitioning) return;
 
     if (hud.isOnHome) {
       _isBackDialogOpen = true;
@@ -173,6 +174,10 @@ class _ArrowFlowAppState extends State<ArrowFlowApp>
                         toastNotifier: _game.milestoneToastNotifier,
                         palette: palette,
                         onDismiss: _game.dismissMilestoneToast,
+                      ),
+                      GameTransitionLoader(
+                        stateListenable: _game.transitionLoaderNotifier,
+                        palette: palette,
                       ),
                     ],
                   ),

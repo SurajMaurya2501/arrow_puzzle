@@ -485,7 +485,9 @@ class _WinOverlayState extends State<WinOverlay> with TickerProviderStateMixin {
                           width: double.infinity,
                           height: 44,
                           child: OutlinedButton.icon(
-                            onPressed: widget.game.restartLevel,
+                            onPressed: widget.game.isUiTransitioning
+                                ? null
+                                : widget.game.restartLevel,
                             style: OutlinedButton.styleFrom(
                               foregroundColor: palette.starGold,
                               side: BorderSide(
@@ -508,7 +510,9 @@ class _WinOverlayState extends State<WinOverlay> with TickerProviderStateMixin {
                         ),
                         const SizedBox(height: 4),
                         TextButton(
-                          onPressed: widget.game.returnToHome,
+                          onPressed: widget.game.isUiTransitioning
+                              ? null
+                              : widget.game.returnToHome,
                           style: TextButton.styleFrom(
                             foregroundColor: palette.inkMuted,
                           ),
@@ -520,7 +524,9 @@ class _WinOverlayState extends State<WinOverlay> with TickerProviderStateMixin {
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
                             TextButton(
-                              onPressed: widget.game.restartLevel,
+                              onPressed: widget.game.isUiTransitioning
+                                  ? null
+                                  : widget.game.restartLevel,
                               style: TextButton.styleFrom(
                                 foregroundColor: palette.inkMuted,
                               ),
@@ -528,7 +534,9 @@ class _WinOverlayState extends State<WinOverlay> with TickerProviderStateMixin {
                             ),
                             const SizedBox(width: 8),
                             TextButton(
-                              onPressed: widget.game.returnToHome,
+                              onPressed: widget.game.isUiTransitioning
+                                  ? null
+                                  : widget.game.returnToHome,
                               style: TextButton.styleFrom(
                                 foregroundColor: palette.inkMuted,
                               ),
@@ -542,7 +550,9 @@ class _WinOverlayState extends State<WinOverlay> with TickerProviderStateMixin {
                         width: double.infinity,
                         height: 52,
                         child: FilledButton(
-                          onPressed: widget.game.nextLevel,
+                          onPressed: widget.game.isUiTransitioning
+                              ? null
+                              : widget.game.nextLevel,
                           style: FilledButton.styleFrom(
                             backgroundColor: palette.ink,
                             foregroundColor: palette.background,
@@ -573,7 +583,9 @@ class _WinOverlayState extends State<WinOverlay> with TickerProviderStateMixin {
                           width: double.infinity,
                           height: 44,
                           child: OutlinedButton.icon(
-                            onPressed: widget.game.restartLevel,
+                            onPressed: widget.game.isUiTransitioning
+                                ? null
+                                : widget.game.restartLevel,
                             style: OutlinedButton.styleFrom(
                               foregroundColor: palette.starGold,
                               side: BorderSide(
@@ -596,7 +608,9 @@ class _WinOverlayState extends State<WinOverlay> with TickerProviderStateMixin {
                         ),
                         const SizedBox(height: 4),
                         TextButton(
-                          onPressed: widget.game.returnToHome,
+                          onPressed: widget.game.isUiTransitioning
+                              ? null
+                              : widget.game.returnToHome,
                           style: TextButton.styleFrom(
                             foregroundColor: palette.inkMuted,
                           ),
@@ -608,7 +622,9 @@ class _WinOverlayState extends State<WinOverlay> with TickerProviderStateMixin {
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
                             TextButton(
-                              onPressed: widget.game.restartLevel,
+                              onPressed: widget.game.isUiTransitioning
+                                  ? null
+                                  : widget.game.restartLevel,
                               style: TextButton.styleFrom(
                                 foregroundColor: palette.inkMuted,
                               ),
@@ -616,7 +632,9 @@ class _WinOverlayState extends State<WinOverlay> with TickerProviderStateMixin {
                             ),
                             const SizedBox(width: 8),
                             TextButton(
-                              onPressed: widget.game.returnToHome,
+                              onPressed: widget.game.isUiTransitioning
+                                  ? null
+                                  : widget.game.returnToHome,
                               style: TextButton.styleFrom(
                                 foregroundColor: palette.inkMuted,
                               ),

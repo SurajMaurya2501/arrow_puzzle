@@ -113,7 +113,9 @@ class LoseOverlay extends StatelessWidget {
                       width: double.infinity,
                       height: 52,
                       child: FilledButton(
-                        onPressed: game.restartLevel,
+                        onPressed: game.isUiTransitioning
+                            ? null
+                            : game.restartLevel,
                         style: FilledButton.styleFrom(
                           backgroundColor: palette.ink,
                           foregroundColor: palette.background,
@@ -140,7 +142,9 @@ class LoseOverlay extends StatelessWidget {
                     ),
                     const SizedBox(height: 6),
                     TextButton(
-                      onPressed: game.returnToHome,
+                      onPressed: game.isUiTransitioning
+                          ? null
+                          : game.returnToHome,
                       style: TextButton.styleFrom(
                         foregroundColor: palette.inkMuted,
                       ),

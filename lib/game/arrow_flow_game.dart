@@ -7,9 +7,11 @@ import 'package:flame/game.dart';
 import 'package:flutter/animation.dart' show Curves;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show HapticFeedback;
+import 'package:flutter/widgets.dart' show WidgetsBinding;
 
 import '../theme/arrow_skins.dart';
 import '../theme/palette.dart';
+import '../ui/widgets/game_transition_loader.dart';
 import 'components/arrow_component.dart';
 import 'components/deflector_component.dart';
 import 'components/particle_burst.dart';
@@ -412,6 +414,14 @@ class _BoardSurfaceComponent extends PositionComponent {
   }
 }
 
+LevelData _generateLevelInIsolate(int levelNumber) {
+  return const LevelGenerator().generateLevel(levelNumber);
+}
+
+LevelData _generateDailyPuzzleInIsolate(DateTime date) {
+  return const DailyPuzzleService().generateDailyPuzzle(date: date);
+}
+
 /// Core FlameGame coordinating board layout, pure logic engine, animations,
 /// particle bursts, haptics/audio feedback, persistence, and thin overlays.
 class ArrowFlowGame extends FlameGame {
@@ -481,6 +491,7 @@ class ArrowFlowGame extends FlameGame {
   bool _isPlaying = false;
   bool _isOnHome = true;
   bool _isTransitioning = false;
+  bool _isUiTransitioning = false;
   bool _isGuidePaused = false;
   bool _suppressTipsOnce = false;
   bool _isDeadlocked = false;
@@ -527,6 +538,16 @@ class ArrowFlowGame extends FlameGame {
   final ValueNotifier<Milestone?> milestoneToastNotifier =
       ValueNotifier<Milestone?>(null);
 
+  /// Reactive state driving the theme-aware [GameTransitionLoader] overlay.
+  final ValueNotifier<TransitionOverlayState> transitionLoaderNotifier =
+      ValueNotifier<TransitionOverlayState>(
+        const TransitionOverlayState.hidden(),
+      );
+
+  /// Incremented whenever the player loses a heart on a blocked arrow tap,
+  /// triggering the broken-heart split pop and subtle border vignette pulse.
+  final ValueNotifier<int> heartLossTriggerNotifier = ValueNotifier<int>(0);
+
   ArrowFlowGame({
     LevelGenerator? levelGenerator,
     DailyPuzzleService? dailyPuzzleService,
@@ -557,6 +578,7 @@ class ArrowFlowGame extends FlameGame {
   String? get pulsingTwinGroupId => _pulsingTwinGroupId;
   double get twinPulseAlpha => _twinPulseAlpha;
   List<ComboRipple> get comboRipples => _comboRipples;
+  bool get isUiTransitioning => _isUiTransitioning;
 
   @override
   Color backgroundColor() => const Color(0x00000000);
@@ -653,6 +675,7 @@ class ArrowFlowGame extends FlameGame {
 
     if (_isPlaying &&
         !_isTransitioning &&
+        !_isUiTransitioning &&
         !_isGuidePaused &&
         _mode == GameMode.blitz) {
       _blitzSecondsLeft = math.max(0.0, _blitzSecondsLeft - dt);
@@ -671,11 +694,40 @@ class ArrowFlowGame extends FlameGame {
   // Public Actions Called by Thin Flutter Overlays
   // ---------------------------------------------------------------------------
 
+  /// Runs [task] behind the game-friendly [GameTransitionLoader] overlay:
+  /// 1. Shows the overlay immediately and guards against double-taps.
+  /// 2. Yields a frame so Flutter paints the loader before heavy work.
+  /// 3. Executes [task] (e.g. isolate level generation / board rebuild).
+  /// 4. Smoothly fades the overlay out (`~160ms`).
+  Future<void> _runWithTransitionLoader({
+    required String label,
+    required Future<void> Function() task,
+  }) async {
+    if (_isUiTransitioning) return;
+    _isUiTransitioning = true;
+    transitionLoaderNotifier.value = TransitionOverlayState(
+      isVisible: true,
+      label: label,
+    );
+
+    try {
+      await WidgetsBinding.instance.endOfFrame;
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      if (!isMounted) return;
+      await task();
+    } finally {
+      transitionLoaderNotifier.value = const TransitionOverlayState.hidden();
+      await Future<void>.delayed(const Duration(milliseconds: 160));
+      _isUiTransitioning = false;
+    }
+  }
+
   void startGame({
     GameMode? selectedMode,
     int? levelOverride,
     bool forceRestart = false,
   }) {
+    if (_isUiTransitioning) return;
     final targetMode = selectedMode ?? _mode;
     final targetLevel = levelOverride ?? _levelNumber;
 
@@ -716,27 +768,38 @@ class ArrowFlowGame extends FlameGame {
 
   /// Launches the deterministic offline Daily Puzzle without disturbing the
   /// player's campaign level progress or saved mid-level campaign board.
-  void startDailyPuzzle({DateTime? date}) {
+  Future<void> startDailyPuzzle({DateTime? date}) async {
     final targetDate = DailyPuzzleService.normalizeDate(date ?? DateTime.now());
-    _isDailyPuzzle = true;
-    _dailyDate = targetDate;
-    _dailyDateKey = DailyPuzzleService.dateKey(targetDate);
-    _dailyNumber = DailyPuzzleService.dailyNumber(targetDate);
-    _mode = GameMode.zen;
-    _isTransitioning = false;
-    _isOnHome = false;
-    _score = 0;
+    await _runWithTransitionLoader(
+      label: 'Loading Daily Puzzle...',
+      task: () async {
+        final dailyLevel = await compute(
+          _generateDailyPuzzleInIsolate,
+          targetDate,
+        );
+        if (!isMounted) return;
 
-    overlays.remove(overlayHome);
-    overlays.remove(overlayWin);
-    overlays.remove(overlayLose);
-    overlays.add(overlayHud);
+        _isDailyPuzzle = true;
+        _dailyDate = targetDate;
+        _dailyDateKey = DailyPuzzleService.dateKey(targetDate);
+        _dailyNumber = DailyPuzzleService.dailyNumber(targetDate);
+        _mode = GameMode.zen;
+        _isTransitioning = false;
+        _isOnHome = false;
+        _score = 0;
 
-    final dailyLevel = dailyPuzzleService.generateDailyPuzzle(
-      date: targetDate,
-      generator: levelGenerator,
+        overlays.remove(overlayHome);
+        overlays.remove(overlayWin);
+        overlays.remove(overlayLose);
+        overlays.add(overlayHud);
+
+        _loadCustomLevelInternal(
+          dailyLevel,
+          resetScore: true,
+          markPlaying: true,
+        );
+      },
     );
-    _loadCustomLevelInternal(dailyLevel, resetScore: true, markPlaying: true);
   }
 
   /// Called by [WidgetsBindingObserver] when the app enters background/inactive.
@@ -870,75 +933,114 @@ class ArrowFlowGame extends FlameGame {
     }
   }
 
-  void returnToHome() {
-    _isPlaying = false;
-    _isOnHome = true;
-    _isTransitioning = false;
-    _isGuidePaused = false;
-    _isDailyPuzzle = false;
-    _dailyDate = null;
-    _dailyDateKey = null;
-    _pendingMechanicQueue.clear();
-    pendingMechanicTipNotifier.value = null;
-    _clearSpotlight();
-    _activeHint = null;
-    overlays.remove(overlayHud);
-    overlays.remove(overlayWin);
-    overlays.remove(overlayLose);
-    overlays.add(overlayHome);
-    _syncStarStatsFromStorage();
-    _syncDailyAndPersonalStatsFromStorage();
-    _syncMilestonesFromStorage();
-    // Restore background board preview to the campaign level so home stays clean.
-    _loadLevelInternal(_levelNumber, resetScore: false, markPlaying: false);
-    _publishSnapshot();
+  Future<void> returnToHome() async {
+    await _runWithTransitionLoader(
+      label: 'Returning home...',
+      task: () async {
+        _isPlaying = false;
+        _isOnHome = true;
+        _isTransitioning = false;
+        _isGuidePaused = false;
+        _isDailyPuzzle = false;
+        _dailyDate = null;
+        _dailyDateKey = null;
+        _pendingMechanicQueue.clear();
+        pendingMechanicTipNotifier.value = null;
+        _clearSpotlight();
+        _activeHint = null;
+        overlays.remove(overlayHud);
+        overlays.remove(overlayWin);
+        overlays.remove(overlayLose);
+        overlays.add(overlayHome);
+        _syncStarStatsFromStorage();
+        _syncDailyAndPersonalStatsFromStorage();
+        _syncMilestonesFromStorage();
+        // Restore background board preview to the campaign level so home stays clean.
+        final previewLevel = await compute(
+          _generateLevelInIsolate,
+          _levelNumber,
+        );
+        if (!isMounted) return;
+        _loadCustomLevelInternal(
+          previewLevel,
+          resetScore: false,
+          markPlaying: false,
+        );
+        _publishSnapshot();
+      },
+    );
   }
 
-  void restartLevel() {
-    _isTransitioning = false;
-    overlays.remove(overlayWin);
-    overlays.remove(overlayLose);
-    overlays.add(overlayHud);
+  Future<void> restartLevel() async {
+    await _runWithTransitionLoader(
+      label: 'Resetting board...',
+      task: () async {
+        _isTransitioning = false;
+        overlays.remove(overlayWin);
+        overlays.remove(overlayLose);
+        overlays.add(overlayHud);
 
-    if (_isDailyPuzzle && _dailyDate != null) {
-      final dailyLevel = dailyPuzzleService.generateDailyPuzzle(
-        date: _dailyDate,
-        generator: levelGenerator,
-      );
-      _loadCustomLevelInternal(dailyLevel, resetScore: true, markPlaying: true);
-      return;
-    }
+        if (_isDailyPuzzle && _dailyDate != null) {
+          final dailyLevel = await compute(
+            _generateDailyPuzzleInIsolate,
+            _dailyDate!,
+          );
+          if (!isMounted) return;
+          _loadCustomLevelInternal(
+            dailyLevel,
+            resetScore: true,
+            markPlaying: true,
+          );
+          return;
+        }
 
-    _clearSavedBoardState();
-    if (_mode == GameMode.blitz) {
-      _blitzSecondsLeft = blitzInitialSeconds;
-      _lastDisplayedSecond = blitzInitialSeconds.ceil();
-      _score = 0;
-    }
-    _loadLevelInternal(_levelNumber, resetScore: _mode == GameMode.blitz, markPlaying: true);
+        _clearSavedBoardState();
+        if (_mode == GameMode.blitz) {
+          _blitzSecondsLeft = blitzInitialSeconds;
+          _lastDisplayedSecond = blitzInitialSeconds.ceil();
+          _score = 0;
+        }
+        final level = await compute(_generateLevelInIsolate, _levelNumber);
+        if (!isMounted) return;
+        _loadCustomLevelInternal(
+          level,
+          resetScore: _mode == GameMode.blitz,
+          markPlaying: true,
+        );
+      },
+    );
   }
 
-  void nextLevel() {
-    _isTransitioning = false;
-    _clearSavedBoardState();
-    _levelNumber += 1;
-    unawaited(storage.setCurrentLevel(_levelNumber));
+  Future<void> nextLevel() async {
+    final targetLevel = _levelNumber + 1;
+    await _runWithTransitionLoader(
+      label: 'Preparing Level $targetLevel...',
+      task: () async {
+        final level = await compute(_generateLevelInIsolate, targetLevel);
+        if (!isMounted) return;
 
-    overlays.remove(overlayWin);
-    overlays.remove(overlayLose);
-    overlays.add(overlayHud);
+        _isTransitioning = false;
+        _clearSavedBoardState();
+        _levelNumber = targetLevel;
+        unawaited(storage.setCurrentLevel(_levelNumber));
 
-    if (_mode == GameMode.blitz) {
-      // Ensure each Blitz board starts with at least the full 60s, while
-      // rewarding fast clears with a small carry-over bonus (capped at 90s).
-      _blitzSecondsLeft = math.min(
-        90.0,
-        math.max(blitzInitialSeconds, _blitzSecondsLeft + 15.0),
-      );
-      _lastDisplayedSecond = _blitzSecondsLeft.ceil();
-    }
+        overlays.remove(overlayWin);
+        overlays.remove(overlayLose);
+        overlays.add(overlayHud);
 
-    _loadLevelInternal(_levelNumber, resetScore: false, markPlaying: true);
+        if (_mode == GameMode.blitz) {
+          // Ensure each Blitz board starts with at least the full 60s, while
+          // rewarding fast clears with a small carry-over bonus (capped at 90s).
+          _blitzSecondsLeft = math.min(
+            90.0,
+            math.max(blitzInitialSeconds, _blitzSecondsLeft + 15.0),
+          );
+          _lastDisplayedSecond = _blitzSecondsLeft.ceil();
+        }
+
+        _loadCustomLevelInternal(level, resetScore: false, markPlaying: true);
+      },
+    );
   }
 
   void triggerHint() {
@@ -1423,7 +1525,7 @@ class ArrowFlowGame extends FlameGame {
   }
 
   void _handleArrowTap(String arrowId) {
-    if (!_isPlaying || _isTransitioning || _engine == null) return;
+    if (!_isPlaying || _isTransitioning || _isUiTransitioning || _engine == null) return;
     final comp = _arrowComponents[arrowId];
     if (comp == null || comp.isEscaping) return;
 
@@ -1694,6 +1796,7 @@ class ArrowFlowGame extends FlameGame {
         if (result.blocker != null) {
           _arrowComponents[result.blocker!.id]?.playSubtlePulse();
         }
+        heartLossTriggerNotifier.value += 1;
         unawaited(feedback.playBlocked());
         _publishSnapshot();
 
