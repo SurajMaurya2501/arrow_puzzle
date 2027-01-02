@@ -201,6 +201,11 @@ class StorageService {
   static const _kLevelScore = 'af_level_score';
   static const _kUnlockedArrowSkins = 'af_unlocked_arrow_skins';
   static const _kEquippedArrowSkinId = 'af_equipped_arrow_skin_id';
+  static const _kRemainingDailyHints = 'remainingDailyHints';
+  static const _kLastHintResetDate = 'lastHintResetDate';
+
+  /// Maximum free hints granted each calendar day (local device time).
+  static const int maxDailyHints = 3;
 
   SharedPreferences? _prefs;
 
@@ -800,5 +805,61 @@ class StorageService {
       final resolved = ArrowSkin.byId(skinId);
       await _prefs?.setString(_kEquippedArrowSkinId, resolved.id);
     } catch (_) {}
+  }
+
+  // ---------------------------------------------------------------------------
+  // Daily Hint Limit (3 Hints / Day, Offline Local Date Reset)
+  // ---------------------------------------------------------------------------
+
+  /// Returns the persisted `lastHintResetDate` (`YYYY-MM-DD`), if any.
+  String? get lastHintResetDate => _prefs?.getString(_kLastHintResetDate);
+
+  /// Returns the remaining daily hints for [now] (defaults to local device
+  /// time). Automatically returns [maxDailyHints] when the stored date is
+  /// missing or earlier than today.
+  int getRemainingDailyHints({DateTime? now}) {
+    final todayKey = DailyPuzzleService.dateKey(now ?? DateTime.now());
+    final savedDate = _prefs?.getString(_kLastHintResetDate);
+    if (savedDate != todayKey) {
+      return maxDailyHints;
+    }
+    final stored = _prefs?.getInt(_kRemainingDailyHints) ?? maxDailyHints;
+    return stored.clamp(0, maxDailyHints);
+  }
+
+  /// Checks whether the local date has changed since [lastHintResetDate].
+  /// If so, resets `remainingDailyHints` to [maxDailyHints] and persists both
+  /// keys. Returns the up-to-date remaining hint count.
+  Future<int> ensureDailyHintsFresh({DateTime? now}) async {
+    final todayKey = DailyPuzzleService.dateKey(now ?? DateTime.now());
+    final savedDate = _prefs?.getString(_kLastHintResetDate);
+    if (savedDate != todayKey) {
+      await _prefs?.setInt(_kRemainingDailyHints, maxDailyHints);
+      await _prefs?.setString(_kLastHintResetDate, todayKey);
+      return maxDailyHints;
+    }
+    final stored = _prefs?.getInt(_kRemainingDailyHints);
+    if (stored == null) {
+      await _prefs?.setInt(_kRemainingDailyHints, maxDailyHints);
+      return maxDailyHints;
+    }
+    final clamped = stored.clamp(0, maxDailyHints);
+    if (clamped != stored) {
+      await _prefs?.setInt(_kRemainingDailyHints, clamped);
+    }
+    return clamped;
+  }
+
+  /// Consumes 1 daily hint if available for [now] (resetting automatically if
+  /// it is a new day). Returns the remaining hint count after consumption, or
+  /// `0` if none remained.
+  Future<int> consumeDailyHint({DateTime? now}) async {
+    final current = await ensureDailyHintsFresh(now: now);
+    if (current <= 0) return 0;
+    final next = current - 1;
+    final todayKey = DailyPuzzleService.dateKey(now ?? DateTime.now());
+    await _prefs?.setInt(_kRemainingDailyHints, next);
+    await _prefs?.setString(_kLastHintResetDate, todayKey);
+    return next;
   }
 }

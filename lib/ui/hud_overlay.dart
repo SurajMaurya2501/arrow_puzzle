@@ -791,12 +791,11 @@ class _BottomDock extends StatelessWidget {
             onTap: game.triggerUndo,
           ),
           const SizedBox(width: 6),
-          _DockButton(
+          _HintDockButton(
             palette: palette,
-            icon: Icons.lightbulb_outline_rounded,
-            label: 'Hint',
-            accent: true,
+            remainingHints: hud.remainingDailyHints,
             enabled: !game.isUiTransitioning,
+            deniedTrigger: game.hintDeniedTriggerNotifier,
             onTap: game.triggerHint,
           ),
           const SizedBox(width: 6),
@@ -835,12 +834,176 @@ class _BottomDock extends StatelessWidget {
   }
 }
 
+class _HintDockButton extends StatefulWidget {
+  final ArrowPalette palette;
+  final int remainingHints;
+  final bool enabled;
+  final ValueNotifier<int> deniedTrigger;
+  final VoidCallback onTap;
+
+  const _HintDockButton({
+    required this.palette,
+    required this.remainingHints,
+    required this.enabled,
+    required this.deniedTrigger,
+    required this.onTap,
+  });
+
+  @override
+  State<_HintDockButton> createState() => _HintDockButtonState();
+}
+
+class _HintDockButtonState extends State<_HintDockButton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _shakeController;
+
+  @override
+  void initState() {
+    super.initState();
+    _shakeController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 340),
+    );
+    widget.deniedTrigger.addListener(_onDenied);
+  }
+
+  @override
+  void didUpdateWidget(covariant _HintDockButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.deniedTrigger != widget.deniedTrigger) {
+      oldWidget.deniedTrigger.removeListener(_onDenied);
+      widget.deniedTrigger.addListener(_onDenied);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.deniedTrigger.removeListener(_onDenied);
+    _shakeController.dispose();
+    super.dispose();
+  }
+
+  void _onDenied() {
+    if (!mounted) return;
+    _shakeController.forward(from: 0.0);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = widget.palette;
+    final hasHints = widget.remainingHints > 0;
+    final fg = !widget.enabled
+        ? palette.inkSubtle.withValues(alpha: 0.45)
+        : (hasHints
+            ? palette.accent
+            : palette.inkSubtle.withValues(alpha: 0.65));
+    final bgColor = hasHints
+        ? palette.accentSoft
+        : palette.surfaceElevated.withValues(alpha: 0.55);
+
+    final badgeBg = hasHints
+        ? palette.accent
+        : palette.inkSubtle.withValues(alpha: 0.35);
+    final badgeFg = hasHints
+        ? (palette.isDark ? const Color(0xFF0E1216) : Colors.white)
+        : palette.ink;
+
+    return AnimatedBuilder(
+      animation: _shakeController,
+      builder: (context, child) {
+        final t = _shakeController.value;
+        final shakeX = _shakeController.isAnimating
+            ? math.sin(t * math.pi * 6.0) * 5.0 * (1.0 - t)
+            : 0.0;
+        return Transform.translate(
+          offset: Offset(shakeX, 0),
+          child: child,
+        );
+      },
+      child: Material(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          onTap: widget.enabled ? widget.onTap : null,
+          borderRadius: BorderRadius.circular(16),
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      hasHints
+                          ? Icons.lightbulb_outline_rounded
+                          : Icons.lightbulb_rounded,
+                      size: 20,
+                      color: fg,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Hint',
+                      style: TextStyle(
+                        color: fg,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Positioned(
+                top: -3,
+                right: -3,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  width: 19,
+                  height: 19,
+                  decoration: BoxDecoration(
+                    color: badgeBg,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: palette.surface,
+                      width: 1.6,
+                    ),
+                    boxShadow: hasHints
+                        ? [
+                            BoxShadow(
+                              color: palette.accent.withValues(alpha: 0.35),
+                              blurRadius: 6,
+                              offset: const Offset(0, 1),
+                            ),
+                          ]
+                        : null,
+                  ),
+                  child: Center(
+                    child: Text(
+                      '${widget.remainingHints}',
+                      style: TextStyle(
+                        color: badgeFg,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        height: 1.0,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _DockButton extends StatelessWidget {
   final ArrowPalette palette;
   final IconData icon;
   final String label;
   final bool enabled;
-  final bool accent;
   final bool muted;
   final VoidCallback onTap;
 
@@ -849,7 +1012,6 @@ class _DockButton extends StatelessWidget {
     required this.icon,
     required this.label,
     this.enabled = true,
-    this.accent = false,
     this.muted = false,
     required this.onTap,
   });
@@ -858,12 +1020,10 @@ class _DockButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final fg = !enabled
         ? palette.inkSubtle.withValues(alpha: 0.45)
-        : (accent
-            ? palette.accent
-            : (muted ? palette.inkSubtle : palette.ink));
+        : (muted ? palette.inkSubtle : palette.ink);
 
     return Material(
-      color: accent ? palette.accentSoft : Colors.transparent,
+      color: Colors.transparent,
       borderRadius: BorderRadius.circular(16),
       child: InkWell(
         onTap: enabled ? onTap : null,

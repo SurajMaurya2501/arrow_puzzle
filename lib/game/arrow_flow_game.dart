@@ -13,6 +13,7 @@ import '../theme/arrow_skins.dart';
 import '../theme/palette.dart';
 import '../ui/widgets/game_transition_loader.dart';
 import 'components/arrow_component.dart';
+import 'components/combo_popup.dart';
 import 'components/deflector_component.dart';
 import 'components/particle_burst.dart';
 import 'logic/arrow_model.dart';
@@ -73,6 +74,7 @@ class HudSnapshot {
   final int bonusTimePulse;
   final int mistakesMade;
   final int hintsUsed;
+  final int remainingDailyHints;
   final int earnedStars;
   final bool isNewBestStars;
   final Map<int, int> levelStars;
@@ -148,6 +150,7 @@ class HudSnapshot {
     this.bonusTimePulse = 0,
     this.mistakesMade = 0,
     this.hintsUsed = 0,
+    this.remainingDailyHints = StorageService.maxDailyHints,
     this.earnedStars = 0,
     this.isNewBestStars = false,
     this.levelStars = const {},
@@ -434,6 +437,10 @@ class ArrowFlowGame extends FlameGame {
   static const double blitzInitialSeconds = 60.0;
   static const double blitzComboBonusSeconds = 2.0;
 
+  /// Time window (in seconds) within which the next arrow escape must occur
+  /// to continue the active Flow Combo chain.
+  static const double comboWindowSeconds = 2.6;
+
   final LevelGenerator levelGenerator;
   final DailyPuzzleService dailyPuzzleService;
   final FeedbackService feedback;
@@ -457,6 +464,7 @@ class ArrowFlowGame extends FlameGame {
   int _lives = maxLives;
   int _score = 0;
   int _combo = 0;
+  double _comboTimer = 0.0;
   int _maxCombo = 0;
   int _totalArrows = 0;
   int _currentMoves = 0;
@@ -464,6 +472,7 @@ class ArrowFlowGame extends FlameGame {
   bool _isBossLevel = false;
   int _mistakesMade = 0;
   int _hintsUsed = 0;
+  int _cachedRemainingDailyHints = StorageService.maxDailyHints;
   int _earnedStars = 0;
   bool _isNewBestStars = false;
   Map<int, int> _cachedLevelStars = const {};
@@ -507,6 +516,8 @@ class ArrowFlowGame extends FlameGame {
   double _twinPulseAlpha = 0;
   double _elapsedTime = 0;
   final List<ComboRipple> _comboRipples = [];
+  final List<ComboPopupComponent> _comboPopupPool = [];
+  static const int _maxComboPopupPool = 6;
   List<Milestone> _cachedMilestones = const [];
   double _milestoneToastTimer = 0;
 
@@ -547,6 +558,10 @@ class ArrowFlowGame extends FlameGame {
   /// Incremented whenever the player loses a heart on a blocked arrow tap,
   /// triggering the broken-heart split pop and subtle border vignette pulse.
   final ValueNotifier<int> heartLossTriggerNotifier = ValueNotifier<int>(0);
+
+  /// Incremented when the player taps Hint with `0` daily hints remaining,
+  /// triggering the subtle horizontal shake animation on the Hint button.
+  final ValueNotifier<int> hintDeniedTriggerNotifier = ValueNotifier<int>(0);
 
   ArrowFlowGame({
     LevelGenerator? levelGenerator,
@@ -603,6 +618,7 @@ class ArrowFlowGame extends FlameGame {
     _syncReminderPrefsFromStorage();
     _syncEconomyAndSkinsFromStorage();
     _syncMilestonesFromStorage();
+    _cachedRemainingDailyHints = await storage.ensureDailyHintsFresh();
     _savedBoardState = storage.loadSavedBoardStateFor(levelNumber: _levelNumber);
 
     // Initialize local notifications silently (never prompts permission on launch).
@@ -671,6 +687,20 @@ class ArrowFlowGame extends FlameGame {
         ripple.age += dt;
       }
       _comboRipples.removeWhere((r) => r.isExpired);
+    }
+
+    if (_combo > 0 &&
+        _isPlaying &&
+        !_isTransitioning &&
+        !_isUiTransitioning &&
+        !_isGuidePaused) {
+      _comboTimer -= dt;
+      if (_comboTimer <= 0) {
+        _comboTimer = 0.0;
+        _combo = 0;
+        feedback.resetCombo();
+        _publishSnapshot();
+      }
     }
 
     if (_isPlaying &&
@@ -1043,11 +1073,28 @@ class ArrowFlowGame extends FlameGame {
     );
   }
 
-  void triggerHint() {
+  Future<void> triggerHint() async {
     if (!_isPlaying || _isTransitioning || _engine == null) return;
+
+    // Re-check local date so midnight rollovers refill automatically even if
+    // the app stays open across days.
+    final freshRemaining = await storage.ensureDailyHintsFresh();
+    _cachedRemainingDailyHints = freshRemaining;
+
+    if (freshRemaining <= 0) {
+      hintDeniedTriggerNotifier.value += 1;
+      _showBanner('No hints left today — refills tomorrow');
+      if (feedback.hapticsEnabled) {
+        unawaited(HapticFeedback.lightImpact());
+      }
+      _publishSnapshot();
+      return;
+    }
+
     final suggestion = _engine!.findBestHint();
     if (suggestion == null) return;
 
+    _cachedRemainingDailyHints = await storage.consumeDailyHint();
     _hintsUsed += 1;
     _clearHintHighlight();
     _activeHint = suggestion;
@@ -1070,6 +1117,7 @@ class ArrowFlowGame extends FlameGame {
 
     _clearHintHighlight();
     _combo = 0;
+    _comboTimer = 0.0;
     _currentMoves = math.max(0, _currentMoves - 1);
 
     if (record.isClear) {
@@ -1397,6 +1445,33 @@ class ArrowFlowGame extends FlameGame {
     milestoneToastNotifier.value = null;
   }
 
+  void _spawnComboPopup({required Vector2 origin, required int combo}) {
+    if (combo < 2 || _boardRect.width <= 0 || _boardRect.height <= 0) return;
+
+    final spawnPos = Vector2(origin.x, origin.y - _cellSize * 0.52);
+    ComboPopupComponent popup;
+    if (_comboPopupPool.isNotEmpty) {
+      popup = _comboPopupPool.removeLast();
+    } else {
+      popup = ComboPopupComponent(
+        onComplete: (comp) {
+          if (_comboPopupPool.length < _maxComboPopupPool) {
+            _comboPopupPool.add(comp);
+          }
+        },
+      );
+    }
+
+    popup.reset(
+      spawnPosition: spawnPos,
+      combo: combo,
+      palette: _palette,
+      boardWidth: _boardRect.width,
+      boardRect: _boardRect,
+    );
+    add(popup);
+  }
+
   void _spawnComboRipple({required Vector2 origin, required int combo}) {
     if (combo < 5) return;
     final tint = _equippedArrowSkin.resolveGlowColor(_palette);
@@ -1404,6 +1479,9 @@ class ArrowFlowGame extends FlameGame {
     _comboRipples.add(
       ComboRipple(origin: center, color: tint, duration: 0.45),
     );
+    if (feedback.hapticsEnabled) {
+      unawaited(HapticFeedback.lightImpact());
+    }
     if (combo >= 8) {
       _comboRipples.add(
         ComboRipple(
@@ -1413,9 +1491,6 @@ class ArrowFlowGame extends FlameGame {
           delay: 0.09,
         ),
       );
-      if (feedback.hapticsEnabled) {
-        unawaited(HapticFeedback.lightImpact());
-      }
     }
   }
 
@@ -1459,6 +1534,7 @@ class ArrowFlowGame extends FlameGame {
     _isBossLevel = _currentLevel!.isBossLevel;
     _lives = maxLives;
     _combo = 0;
+    _comboTimer = 0.0;
     _maxCombo = 0;
     _mistakesMade = 0;
     _hintsUsed = 0;
@@ -1543,8 +1619,14 @@ class ArrowFlowGame extends FlameGame {
         // Track par move counter (1 per valid escape).
         _currentMoves += 1;
 
-        // Twin pair escape counts as a single combo step (+2 arrows cleared).
-        _combo += 1;
+        // Time-windowed combo: only chains when the next escape happens
+        // within [comboWindowSeconds]; twin pair counts as one combo step.
+        if (_combo > 0 && _comboTimer > 0) {
+          _combo += 1;
+        } else {
+          _combo = 1;
+        }
+        _comboTimer = comboWindowSeconds;
         if (_combo > _maxCombo) _maxCombo = _combo;
         if (_combo > _cachedLongestFlowCombo) {
           _cachedLongestFlowCombo = _combo;
@@ -1566,6 +1648,15 @@ class ArrowFlowGame extends FlameGame {
         // Trigger a celebratory seasonal flyby on every 5x+ Flow Combo milestone.
         if (_combo >= 5 && _combo % 5 == 0) {
           _triggerSeasonalFlyby();
+        }
+
+        // Candy Crush–style floating combo popup + praise callout (2×+).
+        if (_combo >= 2) {
+          final lead = clearedList.first;
+          _spawnComboPopup(
+            origin: cellCenter(lead.row, lead.col),
+            combo: _combo,
+          );
         }
 
         // 5×+ Flow Combo radial chain ripple tinted by equipped ArrowSkin.
@@ -1780,6 +1871,7 @@ class ArrowFlowGame extends FlameGame {
 
       case TapOutcomeKind.blocked:
         _combo = 0;
+        _comboTimer = 0.0;
         _mistakesMade += 1;
         _lives = math.max(0, _lives - 1);
         comp.playBlockedAnimation();
@@ -2126,6 +2218,7 @@ class ArrowFlowGame extends FlameGame {
     _mistakesMade = saved.mistakesMade;
     _hintsUsed = saved.hintsUsed;
     _combo = saved.flowCombo;
+    _comboTimer = saved.flowCombo > 0 ? comboWindowSeconds : 0.0;
     _maxCombo = saved.maxFlowCombo;
     _score = saved.score;
     _levelScore = saved.score;
@@ -2298,6 +2391,7 @@ class ArrowFlowGame extends FlameGame {
       bonusTimePulse: _bonusTimePulse,
       mistakesMade: _mistakesMade,
       hintsUsed: _hintsUsed,
+      remainingDailyHints: _cachedRemainingDailyHints,
       earnedStars: _earnedStars,
       isNewBestStars: _isNewBestStars,
       levelStars: _cachedLevelStars,
